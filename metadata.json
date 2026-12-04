@@ -1,0 +1,6 @@
+{
+  "name": "HACCP Panificio & Gastronomia",
+  "description": "Registro digitale mobile-first per l'autocontrollo HACCP di panifici, pasticcerie e gastronomie: monitoraggio temperature, pulizie, abbattitore, tracciabilità lotti e libro allergeni ASL.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
