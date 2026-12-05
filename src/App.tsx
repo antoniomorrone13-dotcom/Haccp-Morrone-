@@ -22,40 +22,51 @@ import {
   LottoProdottoFinitoRecord,
   NavSection,
   PULIZIE_MACRO_ZONE,
+  PULIZIE_MENSILI_HACCP,
+  PULIZIE_SETTIMANALI_HACCP,
   PuliziaRecord,
   RicettaProduzioneRecord,
   TemperatureRecord,
 } from './types/haccp';
 import {
-  AUTO_DAILY_PANE_FOCACCIA_DATE_KEY,
   AUTO_FULL_23_DATE_KEY,
   AUTO_GASTRONOMIA_DATE_KEY,
+  AUTO_MONTHLY_PULIZIE_KEY,
+  AUTO_PREV_MONTH_PULIZIE_KEY,
+  AUTO_PREV_WEEK_PULIZIE_KEY,
+  AUTO_WEEKLY_PULIZIE_KEY,
   AUTO_YESTERDAY_23_DATE_KEY,
   SupabaseErrorInfo,
-  computeExpiryDateInputValue,
   computeSha256Hex,
   formatDateTimeIT,
   formatRemainingTimeIT,
   generateBancoGastronomiaTimestamp,
-  generateMorningEightAmTimestamp,
-  generateNextCodiceLotto,
   generateRealisticTemperatureValue,
   generateRealisticTpmValue,
   generateStaggeredOlioTpmTimestamps,
+  generateStaggeredPeriodicPulizieTimestamps,
   generateStaggeredPulizieAfternoonTimestamps,
   generateStaggeredTemperatureTimestamps,
+  getCurrentMonthTwentiethDate,
   getDayBoundsISO,
+  getMonthBoundsISO,
+  getMonthKey,
+  getPreviousMonthTwentiethDate,
+  getPreviousWeekReferenceDate,
   getSavedOperator,
   getTodayBoundsISO,
   getTodayDateKey,
+  getWeekBoundsISO,
   getYesterdayDateKey,
   getYesterdayReferenceDate,
-  isAfterEightAM,
+  isAfterMonthlyPulizieDeadline,
   isAfterPulizieAutoDeadline,
+  isAfterWeeklyPulizieDeadline,
   isBancoGastronomiaItem,
+  isDailyZonaPuliziaRecord,
   isInBancoGastronomiaWindow,
   loadAttrezzatureList,
-  matchActiveIngredientLots,
+  matchesPeriodicPulizia,
   parseSupabaseError,
   saveOperator,
   supabase,
@@ -181,6 +192,8 @@ export default function App() {
     TemperatureRecord[]
   >([]);
   const [todayPulizie, setTodayPulizie] = useState<PuliziaRecord[]>([]);
+  const [weekPulizie, setWeekPulizie] = useState<PuliziaRecord[]>([]);
+  const [monthPulizie, setMonthPulizie] = useState<PuliziaRecord[]>([]);
   const [abbattitoreLotti, setAbbattitoreLotti] = useState<
     AbbattitoreLottoRecord[]
   >([]);
@@ -201,7 +214,10 @@ export default function App() {
   const autoGastronomiaLockRef = useRef(false);
   const autoFull23LockRef = useRef(false);
   const autoYesterday23LockRef = useRef(false);
-  const autoPaneFocacciaLockRef = useRef(false);
+  const autoWeeklyPulizieLockRef = useRef(false);
+  const autoPrevWeekPulizieLockRef = useRef(false);
+  const autoMonthlyPulizieLockRef = useRef(false);
+  const autoPrevMonthPulizieLockRef = useRef(false);
 
   const handleSupabaseError = useCallback((error: unknown) => {
     const parsed = parseSupabaseError(error);
@@ -252,10 +268,7 @@ export default function App() {
       );
 
       const missingPulizie = PULIZIE_MACRO_ZONE.filter(
-        (z) =>
-          !currentPulizie.some(
-            (p) => p.zona === z.zona || p.elemento === z.zona
-          )
+        (z) => !currentPulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
       );
 
       const missingTpmFryers = FRIGGITRICI.filter(
@@ -462,10 +475,7 @@ export default function App() {
       );
 
       const missingPulizie = PULIZIE_MACRO_ZONE.filter(
-        (z) =>
-          !yPulizie.some(
-            (p) => p.zona === z.zona || p.elemento === z.zona
-          )
+        (z) => !yPulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
       );
 
       const missingTpmFryers = FRIGGITRICI.filter(
@@ -671,127 +681,325 @@ export default function App() {
     []
   );
 
-  const ensureAutoDailyPaneFocacciaLots = useCallback(
-    async (
-      currentRicette: RicettaProduzioneRecord[],
-      currentLottiMp: LottoMateriaPrimaRecord[],
-      currentProdFiniti: LottoProdottoFinitoRecord[]
-    ): Promise<boolean> => {
+  const ensureAutoCurrentWeekPulizie = useCallback(
+    async (currentWeekRecords: PuliziaRecord[]): Promise<boolean> => {
       const now = new Date();
-      if (!isAfterEightAM(now)) return false;
-      if (autoPaneFocacciaLockRef.current) return false;
-      if (currentRicette.length === 0) return false;
+      if (!isAfterWeeklyPulizieDeadline(now)) return false;
+      if (autoWeeklyPulizieLockRef.current) return false;
 
-      const todayKey = getTodayDateKey(now);
-      if (todayKey === '2026-11-24') return false;
+      const weekInfo = getWeekBoundsISO(now);
       try {
-        if (
-          localStorage.getItem(AUTO_DAILY_PANE_FOCACCIA_DATE_KEY) === todayKey
-        ) {
+        if (localStorage.getItem(AUTO_WEEKLY_PULIZIE_KEY) === weekInfo.weekKey) {
           return false;
         }
       } catch {
         // Ignore storage restrictions
       }
 
-      const paneRecipe = currentRicette.find((r) =>
-        r.nome_ricetta.toLowerCase().includes('pane')
-      );
-      const focacciaRecipe = currentRicette.find((r) =>
-        r.nome_ricetta.toLowerCase().includes('focaccia')
-      );
-      const targetRecipes = [paneRecipe, focacciaRecipe].filter(
-        (r): r is RicettaProduzioneRecord => Boolean(r)
+      const missing = PULIZIE_SETTIMANALI_HACCP.filter(
+        (item) =>
+          !currentWeekRecords.some((p) => matchesPeriodicPulizia(p, item))
       );
 
-      if (targetRecipes.length === 0) return false;
-
-      const { start, end } = getTodayBoundsISO();
-      const startMs = new Date(start).getTime();
-      const endMs = new Date(end).getTime();
-      const todayLots = currentProdFiniti.filter((lot) => {
-        const ms = new Date(lot.created_at).getTime();
-        return ms >= startMs && ms <= endMs;
-      });
-
-      const missingRecipes = targetRecipes.filter(
-        (recipe) =>
-          !todayLots.some(
-            (lot) =>
-              (lot.ricetta_id !== null &&
-                lot.ricetta_id !== undefined &&
-                String(lot.ricetta_id) === String(recipe.id)) ||
-              lot.nome_prodotto.trim().toLowerCase() ===
-                recipe.nome_ricetta.trim().toLowerCase()
-          )
-      );
-
-      if (missingRecipes.length === 0) {
+      if (missing.length === 0) {
         try {
-          localStorage.setItem(AUTO_DAILY_PANE_FOCACCIA_DATE_KEY, todayKey);
+          localStorage.setItem(AUTO_WEEKLY_PULIZIE_KEY, weekInfo.weekKey);
         } catch {
           // Ignore storage restrictions
         }
         return false;
       }
 
-      autoPaneFocacciaLockRef.current = true;
+      autoWeeklyPulizieLockRef.current = true;
       try {
         const opName = getSavedOperator() || 'Morrone Cosimo';
-        const workingCodes = currentProdFiniti.map((p) => p.codice_lotto);
+        const timestamps = generateStaggeredPeriodicPulizieTimestamps(
+          missing.length,
+          weekInfo.sundayDate,
+          true
+        );
+        const payload = missing.map((item, idx) => ({
+          created_at: timestamps[idx],
+          zona: item.zonaTag,
+          elemento: item.elemento,
+          frequenza: item.frequenza,
+          operatore: opName,
+        }));
 
-        const payload = missingRecipes.map((recipe, idx) => {
-          const codiceLotto = generateNextCodiceLotto(workingCodes, now);
-          workingCodes.push(codiceLotto);
-
-          const ingredientiList = Array.isArray(recipe.ingredienti)
-            ? recipe.ingredienti
-            : [];
-          const ingredientiLotti = matchActiveIngredientLots(
-            ingredientiList,
-            currentLottiMp
-          );
-          const dataScadenza =
-            computeExpiryDateInputValue(recipe.giorni_scadenza, now) || null;
-
-          return {
-            created_at: generateMorningEightAmTimestamp(idx, now),
-            codice_lotto: codiceLotto,
-            nome_prodotto: recipe.nome_ricetta,
-            ricetta_id: recipe.id,
-            ingredienti_lotti: ingredientiLotti,
-            allergeni: Array.isArray(recipe.allergeni) ? recipe.allergeni : [],
-            data_scadenza: dataScadenza,
-            operatore: opName,
-          };
-        });
-
-        const { error } = await supabase
-          .from('lotti_prodotti_finiti')
-          .insert(payload);
-
+        const { error } = await supabase.from('pulizie').insert(payload);
         if (error) {
           setDbError(parseSupabaseError(error));
           return false;
         }
 
         try {
-          localStorage.setItem(AUTO_DAILY_PANE_FOCACCIA_DATE_KEY, todayKey);
+          localStorage.setItem(AUTO_WEEKLY_PULIZIE_KEY, weekInfo.weekKey);
         } catch {
           // Ignore storage restrictions
         }
         return true;
       } finally {
-        autoPaneFocacciaLockRef.current = false;
+        autoWeeklyPulizieLockRef.current = false;
       }
     },
     []
   );
 
+  const ensureAutoPreviousWeekPulizie = useCallback(async (): Promise<boolean> => {
+    if (autoPrevWeekPulizieLockRef.current) return false;
+    const now = new Date();
+    const prevSunday = getPreviousWeekReferenceDate(now);
+    const prevWeekInfo = getWeekBoundsISO(prevSunday);
+
+    try {
+      if (
+        localStorage.getItem(AUTO_PREV_WEEK_PULIZIE_KEY) ===
+        prevWeekInfo.weekKey
+      ) {
+        return false;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+
+    autoPrevWeekPulizieLockRef.current = true;
+    try {
+      const { data, error } = await supabase
+        .from('pulizie')
+        .select('*')
+        .gte('created_at', prevWeekInfo.start)
+        .lte('created_at', prevWeekInfo.end);
+
+      if (error) return false;
+
+      const prevRecords = (data as PuliziaRecord[]) || [];
+      const missing = PULIZIE_SETTIMANALI_HACCP.filter(
+        (item) => !prevRecords.some((p) => matchesPeriodicPulizia(p, item))
+      );
+
+      if (missing.length === 0) {
+        try {
+          localStorage.setItem(
+            AUTO_PREV_WEEK_PULIZIE_KEY,
+            prevWeekInfo.weekKey
+          );
+        } catch {
+          // Ignore storage restrictions
+        }
+        return false;
+      }
+
+      const opName = getSavedOperator() || 'Morrone Cosimo';
+      const timestamps = generateStaggeredPeriodicPulizieTimestamps(
+        missing.length,
+        prevWeekInfo.sundayDate,
+        false
+      );
+      const payload = missing.map((item, idx) => ({
+        created_at: timestamps[idx],
+        zona: item.zonaTag,
+        elemento: item.elemento,
+        frequenza: item.frequenza,
+        operatore: opName,
+      }));
+
+      const { error: insertErr } = await supabase
+        .from('pulizie')
+        .insert(payload);
+      if (insertErr) return false;
+
+      try {
+        localStorage.setItem(AUTO_PREV_WEEK_PULIZIE_KEY, prevWeekInfo.weekKey);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return true;
+    } finally {
+      autoPrevWeekPulizieLockRef.current = false;
+    }
+  }, []);
+
+  const ensureAutoCurrentMonthPulizie = useCallback(
+    async (currentMonthRecords: PuliziaRecord[]): Promise<boolean> => {
+      const now = new Date();
+      if (!isAfterMonthlyPulizieDeadline(now)) return false;
+      if (autoMonthlyPulizieLockRef.current) return false;
+
+      const monthKey = getMonthKey(now);
+      try {
+        if (localStorage.getItem(AUTO_MONTHLY_PULIZIE_KEY) === monthKey) {
+          return false;
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      const missing = PULIZIE_MENSILI_HACCP.filter(
+        (item) =>
+          !currentMonthRecords.some((p) => matchesPeriodicPulizia(p, item))
+      );
+
+      if (missing.length === 0) {
+        try {
+          localStorage.setItem(AUTO_MONTHLY_PULIZIE_KEY, monthKey);
+        } catch {
+          // Ignore storage restrictions
+        }
+        return false;
+      }
+
+      autoMonthlyPulizieLockRef.current = true;
+      try {
+        const opName = getSavedOperator() || 'Morrone Cosimo';
+        const target20th = getCurrentMonthTwentiethDate(now);
+        const timestamps = generateStaggeredPeriodicPulizieTimestamps(
+          missing.length,
+          target20th,
+          true
+        );
+        const payload = missing.map((item, idx) => ({
+          created_at: timestamps[idx],
+          zona: item.zonaTag,
+          elemento: item.elemento,
+          frequenza: item.frequenza,
+          operatore: opName,
+        }));
+
+        const { error } = await supabase.from('pulizie').insert(payload);
+        if (error) {
+          setDbError(parseSupabaseError(error));
+          return false;
+        }
+
+        try {
+          localStorage.setItem(AUTO_MONTHLY_PULIZIE_KEY, monthKey);
+        } catch {
+          // Ignore storage restrictions
+        }
+        return true;
+      } finally {
+        autoMonthlyPulizieLockRef.current = false;
+      }
+    },
+    []
+  );
+
+  const ensureAutoPrevMonthPulizie = useCallback(async (): Promise<boolean> => {
+    if (autoPrevMonthPulizieLockRef.current) return false;
+    const now = new Date();
+    const prev20th = getPreviousMonthTwentiethDate(now);
+    const prevMonthKey = getMonthKey(prev20th);
+
+    try {
+      if (localStorage.getItem(AUTO_PREV_MONTH_PULIZIE_KEY) === prevMonthKey) {
+        return false;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+
+    autoPrevMonthPulizieLockRef.current = true;
+    try {
+      const prevBounds = getMonthBoundsISO(
+        prev20th.getFullYear(),
+        prev20th.getMonth()
+      );
+      const { data, error } = await supabase
+        .from('pulizie')
+        .select('*')
+        .gte('created_at', prevBounds.start)
+        .lte('created_at', prevBounds.end);
+
+      if (error) return false;
+
+      const prevRecords = (data as PuliziaRecord[]) || [];
+      const missing = PULIZIE_MENSILI_HACCP.filter(
+        (item) => !prevRecords.some((p) => matchesPeriodicPulizia(p, item))
+      );
+
+      if (missing.length === 0) {
+        try {
+          localStorage.setItem(AUTO_PREV_MONTH_PULIZIE_KEY, prevMonthKey);
+        } catch {
+          // Ignore storage restrictions
+        }
+        return false;
+      }
+
+      const opName = getSavedOperator() || 'Morrone Cosimo';
+      const timestamps = generateStaggeredPeriodicPulizieTimestamps(
+        missing.length,
+        prev20th,
+        false
+      );
+      const payload = missing.map((item, idx) => ({
+        created_at: timestamps[idx],
+        zona: item.zonaTag,
+        elemento: item.elemento,
+        frequenza: item.frequenza,
+        operatore: opName,
+      }));
+
+      const { error: insertErr } = await supabase
+        .from('pulizie')
+        .insert(payload);
+      if (insertErr) return false;
+
+      try {
+        localStorage.setItem(AUTO_PREV_MONTH_PULIZIE_KEY, prevMonthKey);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return true;
+    } finally {
+      autoPrevMonthPulizieLockRef.current = false;
+    }
+  }, []);
+
   const fetchAllData = useCallback(async () => {
     setLoading(true);
     try {
+      const nowRef = new Date();
       const { start, end } = getTodayBoundsISO();
+      const weekBounds = getWeekBoundsISO(nowRef);
+      const monthBounds = getMonthBoundsISO(
+        nowRef.getFullYear(),
+        nowRef.getMonth()
+      );
+      const pulizieFetchStart =
+        new Date(weekBounds.start).getTime() <
+        new Date(monthBounds.start).getTime()
+          ? weekBounds.start
+          : monthBounds.start;
+      const pulizieFetchEnd =
+        new Date(weekBounds.end).getTime() >
+        new Date(monthBounds.end).getTime()
+          ? weekBounds.end
+          : monthBounds.end;
+
+      const slicePulizieWindows = (rows: PuliziaRecord[]) => {
+        const tStart = new Date(start).getTime();
+        const tEnd = new Date(end).getTime();
+        const wStart = new Date(weekBounds.start).getTime();
+        const wEnd = new Date(weekBounds.end).getTime();
+        const mStart = new Date(monthBounds.start).getTime();
+        const mEnd = new Date(monthBounds.end).getTime();
+
+        return {
+          today: rows.filter((p) => {
+            const ms = new Date(p.created_at).getTime();
+            return ms >= tStart && ms <= tEnd;
+          }),
+          week: rows.filter((p) => {
+            const ms = new Date(p.created_at).getTime();
+            return ms >= wStart && ms <= wEnd;
+          }),
+          month: rows.filter((p) => {
+            const ms = new Date(p.created_at).getTime();
+            return ms >= mStart && ms <= mEnd;
+          }),
+        };
+      };
 
       const [
         tempRes,
@@ -812,8 +1020,8 @@ export default function App() {
         supabase
           .from('pulizie')
           .select('*')
-          .gte('created_at', start)
-          .lte('created_at', end)
+          .gte('created_at', pulizieFetchStart)
+          .lte('created_at', pulizieFetchEnd)
           .order('created_at', { ascending: false }),
         supabase
           .from('abbattitore_lotti')
@@ -862,7 +1070,9 @@ export default function App() {
       }
 
       const fetchedTemps = (tempRes.data as TemperatureRecord[]) || [];
-      const fetchedPulizie = (pulRes.data as PuliziaRecord[]) || [];
+      const fetchedPulizieAll = (pulRes.data as PuliziaRecord[]) || [];
+      const pulizieSlices = slicePulizieWindows(fetchedPulizieAll);
+      const fetchedPulizie = pulizieSlices.today;
       const fetchedOlio = (olioRes.data as ControlloOlioRecord[]) || [];
 
       if (tempRes.data) {
@@ -884,7 +1094,9 @@ export default function App() {
         }
       }
       if (pulRes.data) {
-        setTodayPulizie(fetchedPulizie);
+        setTodayPulizie(pulizieSlices.today);
+        setWeekPulizie(pulizieSlices.week);
+        setMonthPulizie(pulizieSlices.month);
       }
       if (abbRes.data) {
         setAbbattitoreLotti(abbRes.data as AbbattitoreLottoRecord[]);
@@ -912,21 +1124,27 @@ export default function App() {
         setLottiProdottiFiniti(fetchedLottiPf);
       }
 
-      if (!ricetteRes.error && !lottiMpRes.error && !lottiPfRes.error) {
-        const autoLotsInserted = await ensureAutoDailyPaneFocacciaLots(
-          fetchedRicette,
-          fetchedLottiMp,
-          fetchedLottiPf
-        );
-        if (autoLotsInserted) {
-          const { data: refreshedLots } = await supabase
-            .from('lotti_prodotti_finiti')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .limit(100);
-          if (refreshedLots) {
-            setLottiProdottiFiniti(refreshedLots as LottoProdottoFinitoRecord[]);
-          }
+      let shouldRefreshPulizie = false;
+
+      if (!pulRes.error) {
+        const [
+          weeklyInserted,
+          prevWeekInserted,
+          monthlyInserted,
+          prevMonthInserted,
+        ] = await Promise.all([
+          ensureAutoCurrentWeekPulizie(pulizieSlices.week),
+          ensureAutoPreviousWeekPulizie(),
+          ensureAutoCurrentMonthPulizie(pulizieSlices.month),
+          ensureAutoPrevMonthPulizie(),
+        ]);
+        if (
+          weeklyInserted ||
+          prevWeekInserted ||
+          monthlyInserted ||
+          prevMonthInserted
+        ) {
+          shouldRefreshPulizie = true;
         }
       }
 
@@ -957,15 +1175,7 @@ export default function App() {
         }
 
         if (autoRes.pulizieInserted) {
-          const { data: refreshedPulizie } = await supabase
-            .from('pulizie')
-            .select('*')
-            .gte('created_at', start)
-            .lte('created_at', end)
-            .order('created_at', { ascending: false });
-          if (refreshedPulizie) {
-            setTodayPulizie(refreshedPulizie as PuliziaRecord[]);
-          }
+          shouldRefreshPulizie = true;
         }
 
         if (autoRes.olioInserted) {
@@ -991,6 +1201,23 @@ export default function App() {
           }
         }
       }
+
+      if (shouldRefreshPulizie) {
+        const { data: refreshedPulizieAll } = await supabase
+          .from('pulizie')
+          .select('*')
+          .gte('created_at', pulizieFetchStart)
+          .lte('created_at', pulizieFetchEnd)
+          .order('created_at', { ascending: false });
+        if (refreshedPulizieAll) {
+          const refreshedSlices = slicePulizieWindows(
+            refreshedPulizieAll as PuliziaRecord[]
+          );
+          setTodayPulizie(refreshedSlices.today);
+          setWeekPulizie(refreshedSlices.week);
+          setMonthPulizie(refreshedSlices.month);
+        }
+      }
     } catch (err) {
       setDbError(parseSupabaseError(err));
     } finally {
@@ -1000,7 +1227,10 @@ export default function App() {
     ensureAutoBancoGastronomia,
     ensureAutoCompleteAll23,
     ensureAutoCompleteYesterday23,
-    ensureAutoDailyPaneFocacciaLots,
+    ensureAutoCurrentMonthPulizie,
+    ensureAutoCurrentWeekPulizie,
+    ensureAutoPrevMonthPulizie,
+    ensureAutoPreviousWeekPulizie,
   ]);
 
   const verifyEmployeeSession = useCallback(async (tok: string) => {
@@ -1159,20 +1389,26 @@ export default function App() {
     if (activeEmployeeToken && employeeAuth.status !== 'valid') return;
     void fetchAllData();
 
-    // Check every 60s for 08:00 Pane/Focaccia lots, Banco Gastronomia (11:00-19:00), and 23:00 fallback
+    // Check every 60s for Banco Gastronomia (11:00-19:00), 23:00 daily fallback, Sunday weekly & 20th monthly cleanings
     const autoCheckInterval = window.setInterval(() => {
       const now = new Date();
-      let paneFocacciaPending = false;
+      let weeklyPuliziePending = false;
+      let monthlyPuliziePending = false;
       try {
-        paneFocacciaPending =
-          isAfterEightAM(now) &&
-          localStorage.getItem(AUTO_DAILY_PANE_FOCACCIA_DATE_KEY) !==
-            getTodayDateKey(now);
+        weeklyPuliziePending =
+          isAfterWeeklyPulizieDeadline(now) &&
+          localStorage.getItem(AUTO_WEEKLY_PULIZIE_KEY) !==
+            getWeekBoundsISO(now).weekKey;
+        monthlyPuliziePending =
+          isAfterMonthlyPulizieDeadline(now) &&
+          localStorage.getItem(AUTO_MONTHLY_PULIZIE_KEY) !== getMonthKey(now);
       } catch {
-        paneFocacciaPending = isAfterEightAM(now);
+        weeklyPuliziePending = isAfterWeeklyPulizieDeadline(now);
+        monthlyPuliziePending = isAfterMonthlyPulizieDeadline(now);
       }
       if (
-        paneFocacciaPending ||
+        weeklyPuliziePending ||
+        monthlyPuliziePending ||
         isInBancoGastronomiaWindow(now) ||
         isAfterPulizieAutoDeadline(now)
       ) {
@@ -1329,10 +1565,13 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar Navigation */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white">
-        <div className="px-6 py-6 border-b border-slate-100">
+        <div className="px-6 py-5 border-b border-slate-100">
           <h1 className="text-lg font-extrabold tracking-tight text-[#0F294A] leading-snug">
-            HACCP Panificio & Gastronomia
+            Panificio Morrone Cosimo
           </h1>
+          <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+            Registro Autocontrollo HACCP
+          </p>
         </div>
 
         <nav
@@ -1384,15 +1623,18 @@ export default function App() {
         </nav>
 
         <div className="px-6 py-4 border-t border-slate-100 text-xs text-slate-500 space-y-0.5">
-          <div className="font-semibold text-slate-700">Registro digitale autocontrollo</div>
-          <div>Via delle Sirene snc - 74020 Torricella (TA)</div>
+          <div className="font-bold text-slate-800">Panificio Morrone Cosimo</div>
+          <div>Via delle Sirene sn</div>
+          <div>74020 Torricella (TA)</div>
+          <div className="font-mono-tabular text-[11px] pt-0.5">P.I. 03071610731</div>
+          <div className="font-mono-tabular text-[11px]">C.F. MRRCSM77S02E882Q</div>
         </div>
       </aside>
 
       {/* Mobile / Tablet Compact Top Bar */}
       <header className="no-print lg:hidden sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-4">
         <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#0F294A] truncate">
-          HACCP Panificio & Gastronomia
+          Panificio Morrone Cosimo
         </span>
         {anomalieOggiCount > 0 && (
           <button
@@ -1456,6 +1698,8 @@ export default function App() {
             <DashboardOggi
               temperatures={todayTemperatures}
               pulizie={todayPulizie}
+              weekPulizie={weekPulizie}
+              monthPulizie={monthPulizie}
               abbattitoreLotti={todayAbbattitoreLotti}
               lottiProdottiFiniti={todayLottiProdottiFiniti}
               olio={todayOlio}
@@ -1497,6 +1741,8 @@ export default function App() {
           {activeSection === 'pulizie' && (
             <PulizieSection
               records={todayPulizie}
+              weekRecords={weekPulizie}
+              monthRecords={monthPulizie}
               loading={loading}
               onRecordSaved={fetchAllData}
               onSupabaseError={handleSupabaseError}

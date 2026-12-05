@@ -85,14 +85,15 @@ export function PrintableShelfLifeDocument({
       <header className="border-b-2 border-[#0F294A] pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Piano Autocontrollo HACCP · Reg. (CE) 852/2004 &amp; Reg. (UE) 1169/2011
+            Tabelle Shelf Life Prodotti · Reg. (CE) 852/2004 &amp; Reg. (UE) 1169/2011
           </p>
           <h1 className="text-lg sm:text-xl font-extrabold text-[#0F294A] mt-1">
-            Tabelle Shelf Life Prodotti — Panificio &amp; Gastronomia
+            Panificio Morrone Cosimo
           </h1>
-          <p className="text-xs font-semibold text-slate-600 mt-0.5">
-            Morrone Cosimo · Via delle Sirene snc - 74020 Torricella (TA)
-          </p>
+          <div className="text-xs font-semibold text-slate-700 mt-0.5 space-y-0.5">
+            <p>Via delle Sirene sn · 74020 Torricella (TA)</p>
+            <p className="font-mono-tabular">P.I. 03071610731 · C.F. MRRCSM77S02E882Q</p>
+          </div>
         </div>
         <div className="sm:text-right text-xs text-slate-600">
           <p>Aggiornato al</p>

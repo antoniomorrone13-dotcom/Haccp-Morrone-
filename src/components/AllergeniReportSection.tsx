@@ -28,6 +28,8 @@ import {
   RicettaProduzioneRecord,
   ShelfLifeItem,
   TemperatureRecord,
+  ZONA_PULIZIE_MENSILI,
+  ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
   formatDateIT,
@@ -1172,12 +1174,13 @@ export function AllergeniReportSection({
                   Informazione ai Consumatori · Reg. (UE) n. 1169/2011
                 </p>
                 <h1 className="text-lg sm:text-xl font-extrabold text-[#0F294A] mt-1">
-                  Registro Autocontrollo HACCP - Panificio &amp; Gastronomia
+                  Panificio Morrone Cosimo
                 </h1>
-                <p className="text-xs font-semibold text-slate-600 mt-0.5">
-                  Via delle Sirene snc - 74020 Torricella (TA)
-                </p>
-                <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-0.5">
+                <div className="text-xs font-semibold text-slate-700 mt-0.5 space-y-0.5">
+                  <p>Via delle Sirene sn · 74020 Torricella (TA)</p>
+                  <p className="font-mono-tabular">P.I. 03071610731 · C.F. MRRCSM77S02E882Q</p>
+                </div>
+                <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-1.5">
                   Libro Allergeni — Prodotti Venduti Sfusi al Banco
                 </p>
               </div>
@@ -1260,12 +1263,13 @@ export function AllergeniReportSection({
                   Autocontrollo HACCP · Riepilogo per Controlli ASL
                 </p>
                 <h1 className="text-lg sm:text-xl font-extrabold text-[#0F294A] mt-1">
-                  Registro Autocontrollo HACCP - Panificio &amp; Gastronomia
+                  Panificio Morrone Cosimo
                 </h1>
-                <p className="text-xs font-semibold text-slate-600 mt-0.5">
-                  Via delle Sirene snc - 74020 Torricella (TA)
-                </p>
-                <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-0.5">
+                <div className="text-xs font-semibold text-slate-700 mt-0.5 space-y-0.5">
+                  <p>Via delle Sirene sn · 74020 Torricella (TA)</p>
+                  <p className="font-mono-tabular">P.I. 03071610731 · C.F. MRRCSM77S02E882Q</p>
+                </div>
+                <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-1.5">
                   Riepilogo Mensile Temperature, Pulizie &amp; Olio · {MESI_IT[selectedMonth]} {selectedYear}
                 </p>
               </div>
@@ -1370,27 +1374,43 @@ export function AllergeniReportSection({
                     <tr className="border-b border-slate-300 text-left text-slate-600">
                       <th className="py-1.5 pr-2">Data</th>
                       <th className="py-1.5 pr-2">Ora</th>
+                      <th className="py-1.5 pr-2">Freq.</th>
                       <th className="py-1.5 pr-2">Zona</th>
-                      <th className="py-1.5 pr-2">Elemento / Attrezzatura</th>
+                      <th className="py-1.5 pr-2">Elemento / Attività</th>
                       <th className="py-1.5">Operatore</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {monthlyPulizie.map((p) => (
-                      <tr key={p.id}>
-                        <td className="py-1.5 pr-2 font-mono-tabular whitespace-nowrap">
-                          {formatDateIT(p.created_at)}
-                        </td>
-                        <td className="py-1.5 pr-2 font-mono-tabular whitespace-nowrap">
-                          {formatTimeIT(p.created_at)}
-                        </td>
-                        <td className="py-1.5 pr-2">{p.zona}</td>
-                        <td className="py-1.5 pr-2 font-semibold">
-                          {p.elemento}
-                        </td>
-                        <td className="py-1.5">{p.operatore}</td>
-                      </tr>
-                    ))}
+                    {monthlyPulizie.map((p) => {
+                      const isMonthly =
+                        p.frequenza === 'mensile' ||
+                        p.zona === ZONA_PULIZIE_MENSILI;
+                      const isWeekly =
+                        p.frequenza === 'settimanale' ||
+                        p.zona === ZONA_PULIZIE_SETTIMANALI;
+                      return (
+                        <tr key={p.id}>
+                          <td className="py-1.5 pr-2 font-mono-tabular whitespace-nowrap">
+                            {formatDateIT(p.created_at)}
+                          </td>
+                          <td className="py-1.5 pr-2 font-mono-tabular whitespace-nowrap">
+                            {formatTimeIT(p.created_at)}
+                          </td>
+                          <td className="py-1.5 pr-2 font-bold text-[#0F294A] whitespace-nowrap">
+                            {isMonthly
+                              ? 'Mensile'
+                              : isWeekly
+                              ? 'Settimanale'
+                              : 'Giornaliera'}
+                          </td>
+                          <td className="py-1.5 pr-2">{p.zona}</td>
+                          <td className="py-1.5 pr-2 font-semibold">
+                            {p.elemento}
+                          </td>
+                          <td className="py-1.5">{p.operatore}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

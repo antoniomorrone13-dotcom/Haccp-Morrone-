@@ -6,9 +6,14 @@ import {
   DEFAULT_SHELF_LIFE_ITEMS,
   IngredienteLottoAbbinato,
   LottoMateriaPrimaRecord,
+  PuliziaPeriodicaItem,
+  PuliziaRecord,
   ShelfLifeItem,
   TipoSogliaTemperatura,
   ZONE_TEMPERATURA,
+  ZONA_PULIZIE_MENSILI,
+  ZONA_PULIZIE_SETTIMANALI,
+  ZonaPulizia,
 } from '../types/haccp';
 
 export const SUPABASE_URL = 'https://lncpivjzxechovcrprop.supabase.co';
@@ -22,29 +27,11 @@ export const ATTREZZATURE_STORAGE_KEY = 'haccp_attrezzature_custom_v2';
 export const AUTO_GASTRONOMIA_DATE_KEY = 'haccp_auto_gastronomia_date';
 export const AUTO_FULL_23_DATE_KEY = 'haccp_auto_full_23_date';
 export const AUTO_YESTERDAY_23_DATE_KEY = 'haccp_auto_yesterday_23_date';
-export const AUTO_DAILY_PANE_FOCACCIA_DATE_KEY = 'haccp_auto_pane_focaccia_date';
+export const AUTO_WEEKLY_PULIZIE_KEY = 'haccp_auto_pulizie_settimanali_week';
+export const AUTO_PREV_WEEK_PULIZIE_KEY = 'haccp_auto_pulizie_settimanali_prev';
+export const AUTO_MONTHLY_PULIZIE_KEY = 'haccp_auto_pulizie_mensili_month';
+export const AUTO_PREV_MONTH_PULIZIE_KEY = 'haccp_auto_pulizie_mensili_prev';
 export const SHELF_LIFE_STORAGE_KEY = 'haccp_shelf_life_v1';
-
-export function isAfterEightAM(nowDate = new Date()): boolean {
-  return nowDate.getHours() >= 8;
-}
-
-export function generateMorningEightAmTimestamp(
-  index: number,
-  nowDate = new Date()
-): string {
-  const target = new Date(
-    nowDate.getFullYear(),
-    nowDate.getMonth(),
-    nowDate.getDate(),
-    8,
-    index * 3,
-    15 + index * 12,
-    0
-  ).getTime();
-  const clamped = Math.min(target, nowDate.getTime());
-  return new Date(clamped).toISOString();
-}
 
 export function isAfterPulizieStart(nowDate = new Date()): boolean {
   const h = nowDate.getHours();
@@ -58,6 +45,167 @@ export function isInPulizieAfternoonWindow(nowDate = new Date()): boolean {
 
 export function isAfterPulizieAutoDeadline(nowDate = new Date()): boolean {
   return nowDate.getHours() >= 23;
+}
+
+export function isAfterWeeklyPulizieDeadline(nowDate = new Date()): boolean {
+  // Settimanale: se entro la domenica non è stata fatta (dalle 20:00 di domenica)
+  return nowDate.getDay() === 0 && nowDate.getHours() >= 20;
+}
+
+export function isAfterMonthlyPulizieDeadline(nowDate = new Date()): boolean {
+  // Mensile: se non fatta entro il 20 del mese (dalle 20:00 del giorno 20 o dal 21 in poi)
+  const day = nowDate.getDate();
+  return day > 20 || (day === 20 && nowDate.getHours() >= 20);
+}
+
+export function getWeekBoundsISO(refDate = new Date()): {
+  start: string;
+  end: string;
+  weekKey: string;
+  sundayDate: Date;
+  mondayLabel: string;
+  sundayLabel: string;
+} {
+  const day = refDate.getDay();
+  const diffToMonday = day === 0 ? 6 : day - 1;
+  const monday = new Date(
+    refDate.getFullYear(),
+    refDate.getMonth(),
+    refDate.getDate() - diffToMonday,
+    0,
+    0,
+    0,
+    0
+  );
+  const sunday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 6,
+    23,
+    59,
+    59,
+    999
+  );
+  const fmtShort = (d: Date) =>
+    `${String(d.getDate()).padStart(2, '0')}/${String(
+      d.getMonth() + 1
+    ).padStart(2, '0')}`;
+  const weekKey = `${monday.getFullYear()}-${String(
+    monday.getMonth() + 1
+  ).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+
+  return {
+    start: monday.toISOString(),
+    end: sunday.toISOString(),
+    weekKey,
+    sundayDate: new Date(
+      sunday.getFullYear(),
+      sunday.getMonth(),
+      sunday.getDate(),
+      17,
+      0,
+      0,
+      0
+    ),
+    mondayLabel: fmtShort(monday),
+    sundayLabel: fmtShort(sunday),
+  };
+}
+
+export function getPreviousWeekReferenceDate(refDate = new Date()): Date {
+  const day = refDate.getDay();
+  const daysBackToPrevSunday = day === 0 ? 7 : day;
+  return new Date(
+    refDate.getFullYear(),
+    refDate.getMonth(),
+    refDate.getDate() - daysBackToPrevSunday,
+    17,
+    30,
+    0,
+    0
+  );
+}
+
+export function getMonthKey(refDate = new Date()): string {
+  return `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}`;
+}
+
+export function getPreviousMonthTwentiethDate(refDate = new Date()): Date {
+  return new Date(refDate.getFullYear(), refDate.getMonth() - 1, 20, 17, 0, 0, 0);
+}
+
+export function getCurrentMonthTwentiethDate(refDate = new Date()): Date {
+  return new Date(refDate.getFullYear(), refDate.getMonth(), 20, 17, 0, 0, 0);
+}
+
+export function generateStaggeredPeriodicPulizieTimestamps(
+  count: number,
+  targetDate: Date,
+  clampToNow = true
+): string[] {
+  if (count <= 0) return [];
+  const startMs = new Date(
+    targetDate.getFullYear(),
+    targetDate.getMonth(),
+    targetDate.getDate(),
+    15,
+    15,
+    10,
+    0
+  ).getTime();
+  const maxDayMs = new Date(
+    targetDate.getFullYear(),
+    targetDate.getMonth(),
+    targetDate.getDate(),
+    18,
+    30,
+    0,
+    0
+  ).getTime();
+  const capMs = clampToNow
+    ? Math.min(maxDayMs, Date.now() - 30_000)
+    : maxDayMs;
+  const effectiveEnd = Math.max(startMs, capMs);
+  const stepMs =
+    count > 1
+      ? Math.min(
+          15 * 60_000,
+          Math.floor((effectiveEnd - startMs) / (count - 1))
+        )
+      : 0;
+
+  return Array.from({ length: count }, (_, idx) =>
+    new Date(Math.min(effectiveEnd, startMs + idx * stepMs)).toISOString()
+  );
+}
+
+export function isPeriodicPuliziaRecord(p: PuliziaRecord): boolean {
+  return (
+    p.frequenza === 'settimanale' ||
+    p.frequenza === 'mensile' ||
+    p.zona === ZONA_PULIZIE_SETTIMANALI ||
+    p.zona === ZONA_PULIZIE_MENSILI
+  );
+}
+
+export function isDailyZonaPuliziaRecord(
+  p: PuliziaRecord,
+  zona: ZonaPulizia
+): boolean {
+  if (isPeriodicPuliziaRecord(p)) return false;
+  return p.zona === zona || p.elemento === zona;
+}
+
+export function matchesPeriodicPulizia(
+  p: PuliziaRecord,
+  item: PuliziaPeriodicaItem
+): boolean {
+  const freqMatches =
+    p.zona === item.zonaTag || p.frequenza === item.frequenza;
+  return freqMatches && p.elemento === item.elemento;
 }
 
 export function generateStaggeredTemperatureTimestamps(

@@ -6,11 +6,15 @@ import {
   PULIZIE_MACRO_ZONE,
   PuliziaRecord,
   TemperatureRecord,
+  ZONA_PULIZIE_MENSILI,
+  ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
   formatDateIT,
   formatDateStringIT,
   formatTimeIT,
+  isDailyZonaPuliziaRecord,
+  isPeriodicPuliziaRecord,
   loadAttrezzatureList,
 } from '../lib/supabase';
 
@@ -40,8 +44,9 @@ export function PrintableDailyReport({
     temperatures.map((t) => `${t.zona}::${t.attrezzatura}`)
   ).size;
   const pulizieZoneCompletate = PULIZIE_MACRO_ZONE.filter((z) =>
-    pulizie.some((p) => p.zona === z.zona || p.elemento === z.zona)
+    pulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
   ).length;
+  const periodicPulizie = pulizie.filter((p) => isPeriodicPuliziaRecord(p));
   const anomalieTotali =
     temperatures.filter((t) => !t.conforme).length +
     olio.filter((o) => !o.conforme).length;
@@ -55,15 +60,16 @@ export function PrintableDailyReport({
       <header className="border-b-2 border-[#0F294A] pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Scheda Autocontrollo Giornaliera · Panificio, Pizzeria &amp; Gastronomia
+            Registro Autocontrollo HACCP · Scheda Giornaliera
           </p>
           <h1 className="text-lg sm:text-xl font-extrabold text-[#0F294A] mt-1">
-            Registro Autocontrollo HACCP - Panificio &amp; Gastronomia
+            Panificio Morrone Cosimo
           </h1>
-          <p className="text-xs font-semibold text-slate-600 mt-0.5">
-            Via delle Sirene snc - 74020 Torricella (TA)
-          </p>
-          <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-0.5 capitalize">
+          <div className="text-xs font-semibold text-slate-700 mt-0.5 space-y-0.5">
+            <p>Via delle Sirene sn · 74020 Torricella (TA)</p>
+            <p className="font-mono-tabular">P.I. 03071610731 · C.F. MRRCSM77S02E882Q</p>
+          </div>
+          <p className="text-xs sm:text-sm font-semibold text-slate-700 mt-1.5 capitalize">
             Giorno di riferimento: {dateLabel}
           </p>
         </div>
@@ -180,8 +186,8 @@ export function PrintableDailyReport({
             </thead>
             <tbody className="divide-y divide-slate-200">
               {PULIZIE_MACRO_ZONE.map((z) => {
-                const match = pulizie.find(
-                  (p) => p.zona === z.zona || p.elemento === z.zona
+                const match = pulizie.find((p) =>
+                  isDailyZonaPuliziaRecord(p, z.zona)
                 );
                 return (
                   <tr key={z.zona}>
@@ -203,6 +209,50 @@ export function PrintableDailyReport({
             </tbody>
           </table>
         </div>
+
+        {periodicPulizie.length > 0 && (
+          <div className="overflow-x-auto pt-2">
+            <p className="text-[11px] font-bold text-[#0F294A] mb-1">
+              Pulizie Periodiche Obbligatorie HACCP (Settimanali / Mensili) registrate in data
+            </p>
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-50 text-left text-slate-700">
+                  <th className="py-1.5 px-2">Frequenza</th>
+                  <th className="py-1.5 px-2">Attività HACCP</th>
+                  <th className="py-1.5 px-2">Ora</th>
+                  <th className="py-1.5 px-2">Operatore</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {periodicPulizie.map((p) => {
+                  const isMonthly =
+                    p.frequenza === 'mensile' ||
+                    p.zona === ZONA_PULIZIE_MENSILI;
+                  const isWeekly =
+                    p.frequenza === 'settimanale' ||
+                    p.zona === ZONA_PULIZIE_SETTIMANALI;
+                  return (
+                    <tr key={p.id}>
+                      <td className="py-1.5 px-2 font-bold text-[#0F294A] whitespace-nowrap">
+                        {isMonthly
+                          ? 'Mensile'
+                          : isWeekly
+                          ? 'Settimanale'
+                          : 'Periodica'}
+                      </td>
+                      <td className="py-1.5 px-2 font-semibold">{p.elemento}</td>
+                      <td className="py-1.5 px-2 font-mono-tabular">
+                        {formatTimeIT(p.created_at)}
+                      </td>
+                      <td className="py-1.5 px-2">{p.operatore}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* 3. Abbattitore & Lotti */}

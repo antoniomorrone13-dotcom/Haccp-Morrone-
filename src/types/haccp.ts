@@ -78,12 +78,24 @@ export type ZonaPulizia =
   | 'Zona Vendita'
   | 'Zona Pizzeria / Deposito';
 
+export type FrequenzaPulizia = 'giornaliera' | 'settimanale' | 'mensile';
+
 export interface PuliziaRecord {
   id: string | number;
   created_at: string;
   zona: string;
   elemento: string;
+  frequenza?: FrequenzaPulizia | string | null;
   operatore: string;
+}
+
+export interface PuliziaPeriodicaItem {
+  id: string;
+  frequenza: 'settimanale' | 'mensile';
+  zonaTag: 'Pulizie Settimanali HACCP' | 'Pulizie Mensili HACCP';
+  reparto: string;
+  elemento: string;
+  descrizione: string;
 }
 
 export type TipoAbbattitoreLotto = 'Ciclo Abbattimento' | 'Lotto Materia Prima';
@@ -329,6 +341,105 @@ export const PULIZIE_MACRO_ZONE: {
   {
     zona: 'Zona Pizzeria / Deposito',
     descrizione: 'Banco pizza, vetrine, congelatori a pozzetto e area deposito',
+  },
+];
+
+export const ZONA_PULIZIE_SETTIMANALI = 'Pulizie Settimanali HACCP' as const;
+export const ZONA_PULIZIE_MENSILI = 'Pulizie Mensili HACCP' as const;
+
+export const PULIZIE_SETTIMANALI_HACCP: PuliziaPeriodicaItem[] = [
+  {
+    id: 'sett-affettatrici-banchi',
+    frequenza: 'settimanale',
+    zonaTag: ZONA_PULIZIE_SETTIMANALI,
+    reparto: 'Zona Vendita',
+    elemento: 'Sanificazione approfondita affettatrici, bilance e banchi taglio',
+    descrizione:
+      'Smontaggio parti mobili e paralama affettatrici, detersione, disinfezione alimentare e risciacquo.',
+  },
+  {
+    id: 'sett-cappe-cottura',
+    frequenza: 'settimanale',
+    zonaTag: ZONA_PULIZIE_SETTIMANALI,
+    reparto: 'Laboratorio / Gastronomia',
+    elemento: 'Pulizia e sgrassaggio cappe aspiranti, filtri e piastre cottura',
+    descrizione:
+      'Lavaggio filtri cappa, sgrassaggio piani cottura, piano gastronomia e zone adiacenti alle friggitrici.',
+  },
+  {
+    id: 'sett-impastatrici-teglie',
+    frequenza: 'settimanale',
+    zonaTag: ZONA_PULIZIE_SETTIMANALI,
+    reparto: 'Laboratorio / Pizzeria',
+    elemento: 'Igienizzazione impastatrici, spezzatrici e carrelli porta-teglie',
+    descrizione:
+      'Pulizia profonda vasche, spirali, griglie di protezione, banco pizza e telai carrelli.',
+  },
+  {
+    id: 'sett-guarnizioni-frigo',
+    frequenza: 'settimanale',
+    zonaTag: ZONA_PULIZIE_SETTIMANALI,
+    reparto: 'Tutte le Zone',
+    elemento: 'Pulizia guarnizioni, ripiani interni e vaschette frigo e vetrine',
+    descrizione:
+      'Sanificazione guarnizioni magnetiche, ripiani interni e vaschette condensa frigo/vetrine 0°/+4°C.',
+  },
+  {
+    id: 'sett-pavimenti-scarichi',
+    frequenza: 'settimanale',
+    zonaTag: ZONA_PULIZIE_SETTIMANALI,
+    reparto: 'Tutte le Zone',
+    elemento: 'Lavaggio approfondito pavimenti, piletti di scarico e bidoni rifiuti',
+    descrizione:
+      'Spostamento attrezzature su ruote, disinfezione piletti di scarico a pavimento e contenitori rifiuti.',
+  },
+];
+
+export const PULIZIE_MENSILI_HACCP: PuliziaPeriodicaItem[] = [
+  {
+    id: 'mens-congelatori-sbrinamento',
+    frequenza: 'mensile',
+    zonaTag: ZONA_PULIZIE_MENSILI,
+    reparto: 'Laboratorio / Pizzeria / Vendita',
+    elemento: 'Sbrinamento e sanificazione interna congelatori e pozzetti',
+    descrizione:
+      'Rimozione accumuli di ghiaccio, pulizia pareti interne e controllo guarnizioni dei congelatori ≤ -18°C.',
+  },
+  {
+    id: 'mens-celle-evaporatori',
+    frequenza: 'mensile',
+    zonaTag: ZONA_PULIZIE_MENSILI,
+    reparto: 'Laboratorio / Vendita',
+    elemento: 'Pulizia profonda celle frigo, evaporatori e griglie aerazione',
+    descrizione:
+      'Pulizia griglie ventole, canaline di scolo condensa e sanificazione completa pareti interne celle.',
+  },
+  {
+    id: 'mens-forni-cottura',
+    frequenza: 'mensile',
+    zonaTag: ZONA_PULIZIE_MENSILI,
+    reparto: 'Laboratorio / Pizzeria',
+    elemento: 'Detersione straordinaria forni di cottura, vetri e camini',
+    descrizione:
+      'Pulizia camere di cottura, vetri sportelli, guarnizioni e superfici esterne forni panificio e pizzeria.',
+  },
+  {
+    id: 'mens-deposito-scaffali',
+    frequenza: 'mensile',
+    zonaTag: ZONA_PULIZIE_MENSILI,
+    reparto: 'Zona Pizzeria / Deposito',
+    elemento: 'Sanificazione deposito materie prime, scaffalature e pedane',
+    descrizione:
+      'Pulizia sotto pedane e scaffali farine/materie prime con verifica visiva assenza tracce di infestanti.',
+  },
+  {
+    id: 'mens-pareti-zanzariere',
+    frequenza: 'mensile',
+    zonaTag: ZONA_PULIZIE_MENSILI,
+    reparto: 'Tutte le Zone',
+    elemento: 'Pulizia approfondita pareti lavabili, porte e reti zanzariere',
+    descrizione:
+      'Detersione rivestimenti lavabili ad altezza uomo, maniglie, guarnizioni porte e zanzariere.',
   },
 ];
 

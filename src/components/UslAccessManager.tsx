@@ -316,7 +316,7 @@ export function UslAccessManager({ onPreviewUslToken }: UslAccessManagerProps) {
       try {
         await navigator.share({
           title: `Accesso Controllo USL — ${label}`,
-          text: `Registro HACCP Panificio & Gastronomia (sola lettura, valido fino al ${formatDateTimeIT(
+          text: `Registro HACCP Panificio Morrone Cosimo (sola lettura, valido fino al ${formatDateTimeIT(
             expiresAt
           )}):`,
           url,

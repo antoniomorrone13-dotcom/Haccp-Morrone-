@@ -13,12 +13,16 @@ import {
   RicettaProduzioneRecord,
   ShelfLifeItem,
   TemperatureRecord,
+  ZONA_PULIZIE_MENSILI,
+  ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
   formatDateIT,
   formatDateStringIT,
   formatDateTimeIT,
   formatTimeIT,
+  isDailyZonaPuliziaRecord,
+  isPeriodicPuliziaRecord,
   loadAttrezzatureList,
 } from './supabase';
 
@@ -42,36 +46,41 @@ function addHeader(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(...MUTED_TEXT);
-  doc.text(eyebrow.toUpperCase(), 14, 14);
+  doc.text(eyebrow.toUpperCase(), 14, 13);
 
   doc.setFontSize(14);
   doc.setTextColor(...DARK_BLUE);
-  doc.text(title, 14, 21);
+  doc.text(title, 14, 20);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE_TEXT);
-  doc.text('Via delle Sirene snc - 74020 Torricella (TA)', 14, 26.5);
+  doc.text('Via delle Sirene sn · 74020 Torricella (TA)', 14, 25);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...SLATE_TEXT);
+  doc.text('P.I. 03071610731 · C.F. MRRCSM77S02E882Q', 14, 29.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(...SLATE_TEXT);
-  doc.text(subtitle, 14, 32);
+  doc.text(subtitle, 14, 35.5);
 
   doc.setFontSize(8);
   doc.setTextColor(...MUTED_TEXT);
   doc.text(
     `Data stampa: ${formatDateIT(new Date().toISOString())}`,
     pageWidth - 14,
-    32,
+    35.5,
     { align: 'right' }
   );
 
   doc.setDrawColor(...DARK_BLUE);
   doc.setLineWidth(0.5);
-  doc.line(14, 35, pageWidth - 14, 35);
+  doc.line(14, 38.5, pageWidth - 14, 38.5);
 
-  return 41;
+  return 44.5;
 }
 
 function getNextY(doc: JsPdfWithAutoTable, fallback: number): number {
@@ -138,8 +147,8 @@ export function downloadDailyReportPdf(params: {
 
   let y = addHeader(
     doc,
-    'Report Giornaliero Completo',
-    'Registro Autocontrollo HACCP - Panificio & Gastronomia',
+    'Report Giornaliero Completo · Registro Autocontrollo HACCP',
+    'Panificio Morrone Cosimo',
     `Giorno di riferimento: ${dateLabel}`
   );
 
@@ -148,8 +157,9 @@ export function downloadDailyReportPdf(params: {
     temperatures.map((t) => `${t.zona}::${t.attrezzatura}`)
   ).size;
   const pulizieZoneCompletate = PULIZIE_MACRO_ZONE.filter((z) =>
-    pulizie.some((p) => p.zona === z.zona || p.elemento === z.zona)
+    pulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
   ).length;
+  const periodicPulizie = pulizie.filter((p) => isPeriodicPuliziaRecord(p));
   const anomalieTotali =
     temperatures.filter((t) => !t.conforme).length +
     olio.filter((o) => !o.conforme).length;
@@ -261,9 +271,7 @@ export function downloadDailyReportPdf(params: {
     startY: y,
     head: [['Macro-Zona', 'Stato', 'Ora', 'Operatore']],
     body: PULIZIE_MACRO_ZONE.map((z) => {
-      const match = pulizie.find(
-        (p) => p.zona === z.zona || p.elemento === z.zona
-      );
+      const match = pulizie.find((p) => isDailyZonaPuliziaRecord(p, z.zona));
       return [
         z.zona,
         match ? 'Completata' : 'Non registrata',
@@ -289,6 +297,42 @@ export function downloadDailyReportPdf(params: {
     margin: { left: 14, right: 14 },
   });
   y = getNextY(doc, y + 20);
+
+  if (periodicPulizie.length > 0) {
+    y = ensureSpace(doc, y, 20);
+    autoTable(doc, {
+      startY: y,
+      head: [
+        [
+          'Frequenza',
+          'Pulizia Periodica HACCP',
+          'Ora',
+          'Operatore',
+        ],
+      ],
+      body: periodicPulizie.map((p) => {
+        const isMonthly =
+          p.frequenza === 'mensile' || p.zona === ZONA_PULIZIE_MENSILI;
+        const isWeekly =
+          p.frequenza === 'settimanale' || p.zona === ZONA_PULIZIE_SETTIMANALI;
+        return [
+          isMonthly ? 'Mensile' : isWeekly ? 'Settimanale' : 'Periodica',
+          p.elemento,
+          formatTimeIT(p.created_at),
+          p.operatore,
+        ];
+      }),
+      theme: 'striped',
+      styles: { fontSize: 8, cellPadding: 2, textColor: SLATE_TEXT },
+      headStyles: {
+        fillColor: DARK_BLUE,
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      margin: { left: 14, right: 14 },
+    });
+    y = getNextY(doc, y + 18);
+  }
 
   // 3. Abbattitore & Lotti (Produzione Finita + Materie Prime / Abbattitore)
   y = ensureSpace(doc, y, 22);
@@ -481,8 +525,8 @@ export function downloadMonthlyAslPdf(params: {
 
   let y = addHeader(
     doc,
-    'Riepilogo Mensile Controlli ASL',
-    'Registro Autocontrollo HACCP - Panificio & Gastronomia',
+    'Riepilogo Mensile Controlli ASL · Registro Autocontrollo HACCP',
+    'Panificio Morrone Cosimo',
     `Periodo: ${monthLabel} ${year}`
   );
 
@@ -602,16 +646,23 @@ export function downloadMonthlyAslPdf(params: {
   } else {
     autoTable(doc, {
       startY: y,
-      head: [['Data', 'Ora', 'Zona', 'Area / Macro-Zona', 'Operatore']],
-      body: pulizie.map((p) => [
-        formatDateIT(p.created_at),
-        formatTimeIT(p.created_at),
-        p.zona,
-        p.elemento,
-        p.operatore,
-      ]),
+      head: [['Data', 'Ora', 'Freq.', 'Zona', 'Area / Attività', 'Operatore']],
+      body: pulizie.map((p) => {
+        const isMonthly =
+          p.frequenza === 'mensile' || p.zona === ZONA_PULIZIE_MENSILI;
+        const isWeekly =
+          p.frequenza === 'settimanale' || p.zona === ZONA_PULIZIE_SETTIMANALI;
+        return [
+          formatDateIT(p.created_at),
+          formatTimeIT(p.created_at),
+          isMonthly ? 'Mensile' : isWeekly ? 'Settimanale' : 'Giornaliera',
+          p.zona,
+          p.elemento,
+          p.operatore,
+        ];
+      }),
       theme: 'striped',
-      styles: { fontSize: 8, cellPadding: 2, textColor: SLATE_TEXT },
+      styles: { fontSize: 7.8, cellPadding: 2, textColor: SLATE_TEXT },
       headStyles: {
         fillColor: DARK_BLUE,
         textColor: [255, 255, 255],
@@ -698,7 +749,7 @@ export function downloadLibroAllergeniPdf(
   let y = addHeader(
     doc,
     'Informazione ai Consumatori · Reg. (UE) n. 1169/2011',
-    'Registro Autocontrollo HACCP - Panificio & Gastronomia',
+    'Panificio Morrone Cosimo',
     'Libro Allergeni — Elenco ingredienti allergenici per prodotti sfusi al banco'
   );
 
@@ -807,18 +858,28 @@ export function downloadEtichettaProdottoPdf(params: {
   let y = cardTop + 10;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(10);
   doc.setTextColor(...DARK_BLUE);
-  doc.text('MORRONE COSIMO', labelLeft + labelWidth / 2, y, {
+  doc.text('PANIFICIO MORRONE COSIMO', labelLeft + labelWidth / 2, y, {
     align: 'center',
   });
 
-  y += 5;
+  y += 4.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE_TEXT);
   doc.text(
-    'Via delle Sirene snc - 74020 Torricella (TA)',
+    'Via delle Sirene sn - 74020 Torricella (TA)',
+    labelLeft + labelWidth / 2,
+    y,
+    { align: 'center' }
+  );
+
+  y += 4;
+  doc.setFontSize(7.8);
+  doc.setTextColor(...MUTED_TEXT);
+  doc.text(
+    'P.I. 03071610731 · C.F. MRRCSM77S02E882Q',
     labelLeft + labelWidth / 2,
     y,
     { align: 'center' }
@@ -948,8 +1009,8 @@ export function downloadShelfLifePdf(params: {
 
   let y = addHeader(
     doc,
-    'Piano Autocontrollo HACCP · Conservazione & Scadenze',
-    'Tabelle Shelf Life Prodotti — Panificio & Gastronomia',
+    'Tabelle Shelf Life Prodotti · Piano Autocontrollo HACCP',
+    'Panificio Morrone Cosimo',
     'Tempi di conservazione (TMC / Scadenza) e temperature di stoccaggio per reparto'
   );
 

@@ -25,14 +25,12 @@ import {
   RicettaProduzioneRecord,
 } from '../types/haccp';
 import {
-  AUTO_DAILY_PANE_FOCACCIA_DATE_KEY,
   computeExpiryDateInputValue,
   formatDateIT,
   formatDateStringIT,
   formatDateTimeIT,
   generateNextCodiceLotto,
   getSavedOperator,
-  getTodayDateKey,
   saveOperator,
   supabase,
 } from '../lib/supabase';
@@ -832,15 +830,6 @@ export function LottiEtichetteSection({
           text: `Eliminazione lotto non riuscita: ${error.message}`,
         });
         return;
-      }
-
-      try {
-        localStorage.setItem(
-          AUTO_DAILY_PANE_FOCACCIA_DATE_KEY,
-          getTodayDateKey()
-        );
-      } catch {
-        // Ignore storage restrictions
       }
 
       setProduzioneFeedback({
@@ -1942,12 +1931,15 @@ export function LottiEtichetteSection({
       >
         {activeLabelPreview && (
           <div className="mx-auto max-w-lg rounded-2xl border-2 border-[#0F294A] bg-white p-6 sm:p-8 text-slate-900 space-y-5">
-            <header className="border-b border-slate-300 pb-4 text-center space-y-1">
+            <header className="border-b border-slate-300 pb-4 text-center space-y-0.5">
               <p className="text-sm sm:text-base font-extrabold tracking-wide text-[#0F294A] uppercase">
-                Morrone Cosimo - Via delle Sirene snc, Torricella (TA)
+                Panificio Morrone Cosimo
               </p>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Panificio · Pasticceria · Gastronomia
+              <p className="text-xs font-semibold text-slate-700">
+                Via delle Sirene sn · 74020 Torricella (TA)
+              </p>
+              <p className="text-[11px] font-mono-tabular font-medium text-slate-600">
+                P.I. 03071610731 · C.F. MRRCSM77S02E882Q
               </p>
             </header>
 

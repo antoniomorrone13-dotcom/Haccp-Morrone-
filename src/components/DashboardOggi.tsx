@@ -23,8 +23,12 @@ import {
   LottoProdottoFinitoRecord,
   NavSection,
   PULIZIE_MACRO_ZONE,
+  PULIZIE_MENSILI_HACCP,
+  PULIZIE_SETTIMANALI_HACCP,
   PuliziaRecord,
   TemperatureRecord,
+  ZONA_PULIZIE_MENSILI,
+  ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
   formatDateStringIT,
@@ -38,7 +42,10 @@ import {
   isAfterBancoGastronomiaStart,
   isAfterPulizieStart,
   isBancoGastronomiaItem,
+  isDailyZonaPuliziaRecord,
+  isPeriodicPuliziaRecord,
   loadAttrezzatureList,
+  matchesPeriodicPulizia,
   saveOperator,
   supabase,
 } from '../lib/supabase';
@@ -49,6 +56,8 @@ import { PrintPreviewModal } from './PrintPreviewModal';
 interface DashboardOggiProps {
   temperatures: TemperatureRecord[];
   pulizie: PuliziaRecord[];
+  weekPulizie?: PuliziaRecord[];
+  monthPulizie?: PuliziaRecord[];
   abbattitoreLotti: AbbattitoreLottoRecord[];
   lottiProdottiFiniti: LottoProdottoFinitoRecord[];
   olio: ControlloOlioRecord[];
@@ -64,6 +73,8 @@ interface DashboardOggiProps {
 export function DashboardOggi({
   temperatures,
   pulizie,
+  weekPulizie = pulizie,
+  monthPulizie = pulizie,
   abbattitoreLotti,
   lottiProdottiFiniti,
   olio,
@@ -113,12 +124,21 @@ export function DashboardOggi({
 
   const totalStazioniPulizie = PULIZIE_MACRO_ZONE.length;
   const stazioniCompletateCount = PULIZIE_MACRO_ZONE.filter((z) =>
-    pulizie.some((p) => p.zona === z.zona || p.elemento === z.zona)
+    pulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
   ).length;
 
   const missingPulizie = PULIZIE_MACRO_ZONE.filter(
-    (z) => !pulizie.some((p) => p.zona === z.zona || p.elemento === z.zona)
+    (z) => !pulizie.some((p) => isDailyZonaPuliziaRecord(p, z.zona))
   );
+  const dailyPulizieTodayCount = pulizie.filter(
+    (p) => !isPeriodicPuliziaRecord(p)
+  ).length;
+  const settimanaliDoneCount = PULIZIE_SETTIMANALI_HACCP.filter((item) =>
+    weekPulizie.some((p) => matchesPeriodicPulizia(p, item))
+  ).length;
+  const mensiliDoneCount = PULIZIE_MENSILI_HACCP.filter((item) =>
+    monthPulizie.some((p) => matchesPeriodicPulizia(p, item))
+  ).length;
   const canRegisterPulizieNow = isAfterPulizieStart(new Date());
   const quickFillPulizieCount = canRegisterPulizieNow
     ? missingPulizie.length
@@ -586,7 +606,8 @@ export function DashboardOggi({
               {stazioniCompletateCount}/{totalStazioniPulizie}
             </span>
             <span className="text-xs font-medium text-slate-500">
-              ({pulizie.length} spunte)
+              ({dailyPulizieTodayCount} oggi · Sett. {settimanaliDoneCount}/
+              {PULIZIE_SETTIMANALI_HACCP.length})
             </span>
           </div>
         </div>
@@ -672,7 +693,7 @@ export function DashboardOggi({
                     Checklist Pulizie
                   </div>
                   <div className="text-xs text-slate-500">
-                    {stazioniCompletateCount} su {totalStazioniPulizie} zone completate oggi
+                    Oggi {stazioniCompletateCount}/{totalStazioniPulizie} · Sett. {settimanaliDoneCount}/{PULIZIE_SETTIMANALI_HACCP.length} · Mese {mensiliDoneCount}/{PULIZIE_MENSILI_HACCP.length}
                   </div>
                 </div>
               </div>
@@ -813,16 +834,33 @@ export function DashboardOggi({
 
                 if (entry.kind === 'pulizia') {
                   const p = entry.data;
+                  const isWeekly =
+                    p.frequenza === 'settimanale' ||
+                    p.zona === ZONA_PULIZIE_SETTIMANALI;
+                  const isMonthly =
+                    p.frequenza === 'mensile' ||
+                    p.zona === ZONA_PULIZIE_MENSILI;
                   return (
                     <div
                       key={entry.id}
                       className="py-3.5 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-sm text-slate-900 truncate">
                             Pulizia: {p.elemento}
                           </span>
+                          {(isWeekly || isMonthly) && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                isMonthly
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {isMonthly ? 'Mensile' : 'Settimanale'}
+                            </span>
+                          )}
                           <span className="text-slate-300" aria-hidden="true">
                             ·
                           </span>
