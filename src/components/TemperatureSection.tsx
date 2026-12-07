@@ -24,8 +24,12 @@ import {
   getSogliaLabel,
 } from '../types/haccp';
 import {
+  AUTO_FULL_23_DATE_KEY,
+  AUTO_GASTRONOMIA_DATE_KEY,
   formatTimeIT,
   getSavedOperator,
+  getTodayDateKey,
+  isAfterPulizieAutoDeadline,
   isBancoGastronomiaItem,
   isInBancoGastronomiaWindow,
   loadAttrezzatureList,
@@ -33,6 +37,7 @@ import {
   saveOperator,
   supabase,
 } from '../lib/supabase';
+import { ConfirmActionModal } from './ConfirmActionModal';
 
 interface TemperatureSectionProps {
   records: TemperatureRecord[];
@@ -100,6 +105,19 @@ export function TemperatureSection({
     'Frigo (0°C / +4°C)'
   );
   const [newZona, setNewZona] = useState<ZonaTemperatura>('Laboratorio');
+
+  // Conferma controllo già inserito oggi + eliminazione dal registro
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    item: AttrezzaturaItem;
+    existingTime: string;
+    existingValore: number;
+  } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; record: TemperatureRecord }
+    | { mode: 'clear' }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   const valoreNum = useMemo(() => {
     const normalized = valoreStr.replace(',', '.').trim();
@@ -204,36 +222,15 @@ export function TemperatureSection({
     });
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
+  const getLatestRecordForEquipment = (
+    z: ZonaTemperatura,
+    nomeAttrezzatura: string
+  ) => records.find((r) => r.zona === z && r.attrezzatura === nomeAttrezzatura);
 
-    if (!selectedItem) return;
-
-    if (!isValoreValido) {
-      setFeedback({
-        type: 'error',
-        text: 'Inserisci un valore numerico valido per la temperatura.',
-      });
-      return;
-    }
-
+  const executeSaveTemperature = async () => {
+    if (!selectedItem || !isValoreValido) return;
     const opTrimmed = operatore.trim();
-    if (!opTrimmed) {
-      setFeedback({
-        type: 'error',
-        text: 'Inserisci il nome dell’operatore che effettua il controllo.',
-      });
-      return;
-    }
-
-    if (!conforme && !azioneCorrettiva.trim()) {
-      setFeedback({
-        type: 'error',
-        text: 'Temperatura fuori soglia: è obbligatorio indicare l’azione correttiva prima di salvare.',
-      });
-      return;
-    }
+    if (!opTrimmed) return;
 
     setSubmitting(true);
     try {
@@ -275,10 +272,117 @@ export function TemperatureSection({
     }
   };
 
-  const getLatestRecordForEquipment = (
-    z: ZonaTemperatura,
-    nomeAttrezzatura: string
-  ) => records.find((r) => r.zona === z && r.attrezzatura === nomeAttrezzatura);
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (!selectedItem) return;
+
+    if (!isValoreValido) {
+      setFeedback({
+        type: 'error',
+        text: 'Inserisci un valore numerico valido per la temperatura.',
+      });
+      return;
+    }
+
+    const opTrimmed = operatore.trim();
+    if (!opTrimmed) {
+      setFeedback({
+        type: 'error',
+        text: 'Inserisci il nome dell’operatore che effettua il controllo.',
+      });
+      return;
+    }
+
+    if (!conforme && !azioneCorrettiva.trim()) {
+      setFeedback({
+        type: 'error',
+        text: 'Temperatura fuori soglia: è obbligatorio indicare l’azione correttiva prima di salvare.',
+      });
+      return;
+    }
+
+    const existingToday = getLatestRecordForEquipment(zona, selectedItem.nome);
+    if (existingToday) {
+      setDuplicateConfirm({
+        item: selectedItem,
+        existingTime: formatTimeIT(existingToday.created_at),
+        existingValore: existingToday.valore,
+      });
+      return;
+    }
+
+    await executeSaveTemperature();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      if (deleteConfirm.mode === 'single') {
+        const { error } = await supabase
+          .from('temperature')
+          .delete()
+          .eq('id', deleteConfirm.record.id);
+        if (error) {
+          onSupabaseError(error);
+          setFeedback({
+            type: 'error',
+            text: `Eliminazione non riuscita: ${error.message}`,
+          });
+          return;
+        }
+      } else {
+        const ids = records.map((r) => r.id);
+        if (ids.length > 0) {
+          const { error } = await supabase
+            .from('temperature')
+            .delete()
+            .in('id', ids);
+          if (error) {
+            onSupabaseError(error);
+            setFeedback({
+              type: 'error',
+              text: `Cancellazione registro non riuscita: ${error.message}`,
+            });
+            return;
+          }
+        }
+      }
+
+      const todayKey = getTodayDateKey();
+      try {
+        if (isInBancoGastronomiaWindow()) {
+          localStorage.setItem(AUTO_GASTRONOMIA_DATE_KEY, todayKey);
+        }
+        if (isAfterPulizieAutoDeadline()) {
+          localStorage.setItem(AUTO_FULL_23_DATE_KEY, todayKey);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      setFeedback({
+        type: 'success',
+        text:
+          deleteConfirm.mode === 'single'
+            ? `Registrazione "${deleteConfirm.record.attrezzatura}" eliminata.`
+            : 'Registro temperature di oggi cancellato.',
+      });
+      setDeleteConfirm(null);
+      await onRecordSaved();
+    } catch (err) {
+      onSupabaseError(err);
+      setFeedback({
+        type: 'error',
+        text: 'Errore imprevisto durante la cancellazione.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -624,13 +728,25 @@ export function TemperatureSection({
 
       {/* Storico di Oggi */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900">
-            Storico Temperature di Oggi
-          </h3>
-          <span className="font-mono-tabular text-xs font-semibold text-slate-500">
-            {records.length} rilevazioni
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900">
+              Storico Temperature di Oggi
+            </h3>
+            <span className="font-mono-tabular text-xs font-semibold text-slate-500">
+              {records.length} rilevazioni
+            </span>
+          </div>
+          {records.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDeleteConfirm({ mode: 'clear' })}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Cancella Registro</span>
+            </button>
+          )}
         </div>
 
         {loading && records.length === 0 ? (
@@ -678,7 +794,7 @@ export function TemperatureSection({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <span className="font-mono-tabular text-lg font-bold text-slate-900">
                     {rec.valore > 0 ? `+${rec.valore}` : rec.valore} °C
                   </span>
@@ -693,6 +809,16 @@ export function TemperatureSection({
                       <span>Fuori Soglia</span>
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirm({ mode: 'single', record: rec })
+                    }
+                    aria-label={`Elimina registrazione ${rec.attrezzatura}`}
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -899,6 +1025,51 @@ export function TemperatureSection({
           </form>
         </div>
       )}
+
+      <ConfirmActionModal
+        open={Boolean(duplicateConfirm)}
+        title="Controllo già inserito"
+        message={
+          duplicateConfirm
+            ? `Il controllo per "${duplicateConfirm.item.nome}" risulta già inserito oggi alle ${duplicateConfirm.existingTime} (${
+                duplicateConfirm.existingValore > 0
+                  ? `+${duplicateConfirm.existingValore}`
+                  : duplicateConfirm.existingValore
+              } °C). Continuare?`
+            : ''
+        }
+        confirmLabel="Continua"
+        tone="warning"
+        loading={submitting}
+        onCancel={() => setDuplicateConfirm(null)}
+        onConfirm={() => {
+          setDuplicateConfirm(null);
+          void executeSaveTemperature();
+        }}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(deleteConfirm)}
+        title={
+          deleteConfirm?.mode === 'single'
+            ? 'Elimina Registrazione'
+            : 'Cancella Registro Temperature'
+        }
+        message={
+          deleteConfirm?.mode === 'single'
+            ? `Vuoi eliminare la rilevazione di "${deleteConfirm.record.attrezzatura}" delle ${formatTimeIT(
+                deleteConfirm.record.created_at
+              )}?`
+            : `Vuoi cancellare tutte le ${records.length} registrazioni presenti nello storico temperature di oggi?`
+        }
+        confirmLabel={
+          deleteConfirm?.mode === 'single' ? 'Elimina' : 'Cancella Registro'
+        }
+        tone="danger"
+        loading={deleting}
+        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

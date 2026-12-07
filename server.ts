@@ -575,7 +575,11 @@ Restituisci esclusivamente un array JSON conforme allo schema.`;
     app.use(
       express.static(distPath, {
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
+          if (
+            filePath.endsWith('index.html') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('manifest.json')
+          ) {
             res.setHeader(
               'Cache-Control',
               'no-cache, no-store, must-revalidate'

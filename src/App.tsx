@@ -84,6 +84,8 @@ import {
   ReportTab,
 } from './components/AllergeniReportSection';
 import { UslInspectionPortal } from './components/UslInspectionPortal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 interface NavItem {
   id: NavSection;
@@ -1622,30 +1624,36 @@ export default function App() {
           })}
         </nav>
 
-        <div className="px-6 py-4 border-t border-slate-100 text-xs text-slate-500 space-y-0.5">
-          <div className="font-bold text-slate-800">Panificio Morrone Cosimo</div>
-          <div>Via delle Sirene sn</div>
-          <div>74020 Torricella (TA)</div>
-          <div className="font-mono-tabular text-[11px] pt-0.5">P.I. 03071610731</div>
-          <div className="font-mono-tabular text-[11px]">C.F. MRRCSM77S02E882Q</div>
+        <div className="px-6 py-4 border-t border-slate-100 text-xs text-slate-500 space-y-2.5">
+          <PWAInstallButton />
+          <div className="space-y-0.5">
+            <div className="font-bold text-slate-800">Panificio Morrone Cosimo</div>
+            <div>Via delle Sirene sn</div>
+            <div>74020 Torricella (TA)</div>
+            <div className="font-mono-tabular text-[11px] pt-0.5">P.I. 03071610731</div>
+            <div className="font-mono-tabular text-[11px]">C.F. MRRCSM77S02E882Q</div>
+          </div>
         </div>
       </aside>
 
       {/* Mobile / Tablet Compact Top Bar */}
-      <header className="no-print lg:hidden sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-4">
+      <header className="no-print lg:hidden sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 flex items-center justify-between gap-2">
         <span className="text-sm sm:text-base font-extrabold tracking-tight text-[#0F294A] truncate">
           Panificio Morrone Cosimo
         </span>
-        {anomalieOggiCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setActiveSection('oggi')}
-            className="rounded-lg bg-red-100 px-2.5 py-1 text-xs font-bold text-red-800 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {anomalieOggiCount}{' '}
-            {anomalieOggiCount === 1 ? 'Anomalia' : 'Anomalie'}
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton compact />
+          {anomalieOggiCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('oggi')}
+              className="rounded-lg bg-red-100 px-2.5 py-1 text-xs font-bold text-red-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {anomalieOggiCount}{' '}
+              {anomalieOggiCount === 1 ? 'Anomalia' : 'Anomalie'}
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Main Content Area */}
@@ -1833,6 +1841,7 @@ export default function App() {
           );
         })}
       </nav>
+      <OfflineIndicator />
     </div>
   );
 }

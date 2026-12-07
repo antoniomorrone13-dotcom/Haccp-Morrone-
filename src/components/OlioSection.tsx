@@ -6,6 +6,7 @@ import {
   Droplet,
   Minus,
   Plus,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -16,12 +17,16 @@ import {
   TipoOperazioneOlio,
 } from '../types/haccp';
 import {
+  AUTO_FULL_23_DATE_KEY,
   formatDateTimeIT,
+  formatTimeIT,
   getSavedOperator,
+  getTodayDateKey,
   isAfterPulizieAutoDeadline,
   saveOperator,
   supabase,
 } from '../lib/supabase';
+import { ConfirmActionModal } from './ConfirmActionModal';
 
 interface OlioSectionProps {
   records: ControlloOlioRecord[];
@@ -49,6 +54,16 @@ export function OlioSection({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    existingTime: string;
+    existingTpm: number | null;
+  } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; record: ControlloOlioRecord }
+    | { mode: 'clear' }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   const isTestTpm = tipoOperazione === 'Test TPM (% Composti Polari)';
 
@@ -68,26 +83,10 @@ export function OlioSection({
     setTpmStr(String(next));
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-
-    if (isTestTpm && !isTpmValido) {
-      setFeedback({
-        type: 'error',
-        text: 'Inserisci un valore numerico valido per il Test TPM (%).',
-      });
-      return;
-    }
-
+  const executeSaveOlio = async () => {
     const opTrimmed = operatore.trim();
-    if (!opTrimmed) {
-      setFeedback({
-        type: 'error',
-        text: 'Inserisci il nome dell’operatore che esegue il controllo.',
-      });
-      return;
-    }
+    if (!opTrimmed) return;
+    if (isTestTpm && !isTpmValido) return;
 
     setSubmitting(true);
     try {
@@ -129,6 +128,110 @@ export function OlioSection({
       });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (isTestTpm && !isTpmValido) {
+      setFeedback({
+        type: 'error',
+        text: 'Inserisci un valore numerico valido per il Test TPM (%).',
+      });
+      return;
+    }
+
+    const opTrimmed = operatore.trim();
+    if (!opTrimmed) {
+      setFeedback({
+        type: 'error',
+        text: 'Inserisci il nome dell’operatore che esegue il controllo.',
+      });
+      return;
+    }
+
+    const todayKey = getTodayDateKey();
+    const existingToday = records.find(
+      (r) =>
+        getTodayDateKey(new Date(r.created_at)) === todayKey &&
+        r.friggitrice === friggitrice &&
+        r.tipo_operazione === tipoOperazione
+    );
+
+    if (existingToday) {
+      setDuplicateConfirm({
+        existingTime: formatTimeIT(existingToday.created_at),
+        existingTpm: existingToday.valore_tpm,
+      });
+      return;
+    }
+
+    await executeSaveOlio();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      if (deleteConfirm.mode === 'single') {
+        const { error } = await supabase
+          .from('controllo_olio')
+          .delete()
+          .eq('id', deleteConfirm.record.id);
+        if (error) {
+          onSupabaseError(error);
+          setFeedback({
+            type: 'error',
+            text: `Eliminazione non riuscita: ${error.message}`,
+          });
+          return;
+        }
+      } else {
+        const ids = records.map((r) => r.id);
+        if (ids.length > 0) {
+          const { error } = await supabase
+            .from('controllo_olio')
+            .delete()
+            .in('id', ids);
+          if (error) {
+            onSupabaseError(error);
+            setFeedback({
+              type: 'error',
+              text: `Cancellazione registro non riuscita: ${error.message}`,
+            });
+            return;
+          }
+        }
+      }
+
+      if (isAfterPulizieAutoDeadline()) {
+        try {
+          localStorage.setItem(AUTO_FULL_23_DATE_KEY, getTodayDateKey());
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+
+      setFeedback({
+        type: 'success',
+        text:
+          deleteConfirm.mode === 'single'
+            ? `Controllo "${deleteConfirm.record.friggitrice}" eliminato.`
+            : 'Registro controlli olio cancellato.',
+      });
+      setDeleteConfirm(null);
+      await onRecordSaved();
+    } catch (err) {
+      onSupabaseError(err);
+      setFeedback({
+        type: 'error',
+        text: 'Errore imprevisto durante la cancellazione.',
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -373,13 +476,25 @@ export function OlioSection({
 
       {/* Storico Recente Olio */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900">
-            Storico Recente Controlli Olio
-          </h3>
-          <span className="font-mono-tabular text-xs font-semibold text-slate-500">
-            {records.length} registrazioni
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900">
+              Storico Recente Controlli Olio
+            </h3>
+            <span className="font-mono-tabular text-xs font-semibold text-slate-500">
+              {records.length} registrazioni
+            </span>
+          </div>
+          {records.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDeleteConfirm({ mode: 'clear' })}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Cancella Registro</span>
+            </button>
+          )}
         </div>
 
         {loading && records.length === 0 ? (
@@ -424,7 +539,7 @@ export function OlioSection({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2.5 shrink-0">
                     {rec.valore_tpm !== null && rec.valore_tpm !== undefined && (
                       <span className="font-mono-tabular text-base font-bold text-slate-900">
                         {rec.valore_tpm}% TPM
@@ -441,6 +556,16 @@ export function OlioSection({
                         <span>TPM &gt; 25%</span>
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteConfirm({ mode: 'single', record: rec })
+                      }
+                      aria-label={`Elimina controllo ${rec.friggitrice}`}
+                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               );
@@ -448,6 +573,50 @@ export function OlioSection({
           </div>
         )}
       </section>
+
+      <ConfirmActionModal
+        open={Boolean(duplicateConfirm)}
+        title="Controllo già inserito"
+        message={
+          duplicateConfirm
+            ? `Il controllo "${tipoOperazione}" per "${friggitrice}" risulta già inserito oggi alle ${duplicateConfirm.existingTime}${
+                duplicateConfirm.existingTpm !== null &&
+                duplicateConfirm.existingTpm !== undefined
+                  ? ` (${duplicateConfirm.existingTpm}% TPM)`
+                  : ''
+              }. Continuare?`
+            : ''
+        }
+        confirmLabel="Continua"
+        tone="warning"
+        loading={submitting}
+        onCancel={() => setDuplicateConfirm(null)}
+        onConfirm={() => {
+          setDuplicateConfirm(null);
+          void executeSaveOlio();
+        }}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(deleteConfirm)}
+        title={
+          deleteConfirm?.mode === 'single'
+            ? 'Elimina Controllo Olio'
+            : 'Cancella Registro Olio'
+        }
+        message={
+          deleteConfirm?.mode === 'single'
+            ? `Vuoi eliminare "${deleteConfirm.record.friggitrice} · ${deleteConfirm.record.tipo_operazione}" dal registro?`
+            : `Vuoi cancellare tutte le ${records.length} registrazioni presenti nello storico controlli olio?`
+        }
+        confirmLabel={
+          deleteConfirm?.mode === 'single' ? 'Elimina' : 'Cancella Registro'
+        }
+        tone="danger"
+        loading={deleting}
+        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

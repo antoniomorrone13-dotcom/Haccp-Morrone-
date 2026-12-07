@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Snowflake,
   Thermometer,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -31,6 +32,10 @@ import {
   ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
+  AUTO_FULL_23_DATE_KEY,
+  AUTO_GASTRONOMIA_DATE_KEY,
+  AUTO_MONTHLY_PULIZIE_KEY,
+  AUTO_WEEKLY_PULIZIE_KEY,
   formatDateStringIT,
   formatTimeIT,
   generateBancoGastronomiaTimestamp,
@@ -39,10 +44,17 @@ import {
   generateStaggeredOlioTpmTimestamps,
   generateStaggeredPulizieAfternoonTimestamps,
   generateStaggeredTemperatureTimestamps,
+  getMonthKey,
+  getTodayDateKey,
+  getWeekBoundsISO,
   isAfterBancoGastronomiaStart,
+  isAfterMonthlyPulizieDeadline,
+  isAfterPulizieAutoDeadline,
   isAfterPulizieStart,
+  isAfterWeeklyPulizieDeadline,
   isBancoGastronomiaItem,
   isDailyZonaPuliziaRecord,
+  isInBancoGastronomiaWindow,
   isPeriodicPuliziaRecord,
   loadAttrezzatureList,
   matchesPeriodicPulizia,
@@ -50,8 +62,21 @@ import {
   supabase,
 } from '../lib/supabase';
 import { downloadDailyReportPdf } from '../lib/pdfExport';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintableDailyReport } from './PrintableDailyReport';
 import { PrintPreviewModal } from './PrintPreviewModal';
+
+type DashboardFeedItem =
+  | { kind: 'temp'; id: string; created_at: string; data: TemperatureRecord }
+  | { kind: 'pulizia'; id: string; created_at: string; data: PuliziaRecord }
+  | { kind: 'lotto'; id: string; created_at: string; data: AbbattitoreLottoRecord }
+  | {
+      kind: 'lotto_pf';
+      id: string;
+      created_at: string;
+      data: LottoProdottoFinitoRecord;
+    }
+  | { kind: 'olio'; id: string; created_at: string; data: ControlloOlioRecord };
 
 interface DashboardOggiProps {
   temperatures: TemperatureRecord[];
@@ -92,6 +117,12 @@ export function DashboardOggi({
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickSuccess, setQuickSuccess] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; entry: DashboardFeedItem }
+    | { mode: 'clear' }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   const anomalie = temperatures.filter((t) => !t.conforme);
   const anomalieOlio = olio.filter((o) => !o.conforme);
@@ -320,19 +351,149 @@ export function DashboardOggi({
     year: 'numeric',
   });
 
-  type FeedItem =
-    | { kind: 'temp'; id: string; created_at: string; data: TemperatureRecord }
-    | { kind: 'pulizia'; id: string; created_at: string; data: PuliziaRecord }
-    | { kind: 'lotto'; id: string; created_at: string; data: AbbattitoreLottoRecord }
-    | {
-        kind: 'lotto_pf';
-        id: string;
-        created_at: string;
-        data: LottoProdottoFinitoRecord;
-      }
-    | { kind: 'olio'; id: string; created_at: string; data: ControlloOlioRecord };
+  const totalTodayRecordsCount =
+    temperatures.length +
+    pulizie.length +
+    abbattitoreLotti.length +
+    lottiProdottiFiniti.length +
+    olio.length;
 
-  const feed: FeedItem[] = [
+  const markAutoKeysAfterDeletion = (
+    kinds: Array<'temp' | 'pulizia' | 'olio' | 'lotto' | 'lotto_pf'>
+  ) => {
+    try {
+      const currentNow = new Date();
+      const todayKey = getTodayDateKey(currentNow);
+      if (kinds.includes('temp') && isInBancoGastronomiaWindow(currentNow)) {
+        localStorage.setItem(AUTO_GASTRONOMIA_DATE_KEY, todayKey);
+      }
+      if (
+        (kinds.includes('temp') ||
+          kinds.includes('pulizia') ||
+          kinds.includes('olio')) &&
+        isAfterPulizieAutoDeadline(currentNow)
+      ) {
+        localStorage.setItem(AUTO_FULL_23_DATE_KEY, todayKey);
+      }
+      if (kinds.includes('pulizia')) {
+        if (isAfterWeeklyPulizieDeadline(currentNow)) {
+          localStorage.setItem(
+            AUTO_WEEKLY_PULIZIE_KEY,
+            getWeekBoundsISO(currentNow).weekKey
+          );
+        }
+        if (isAfterMonthlyPulizieDeadline(currentNow)) {
+          localStorage.setItem(
+            AUTO_MONTHLY_PULIZIE_KEY,
+            getMonthKey(currentNow)
+          );
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const getEntryLabel = (entry: DashboardFeedItem): string => {
+    switch (entry.kind) {
+      case 'temp':
+        return `${entry.data.attrezzatura} (${entry.data.valore} °C)`;
+      case 'pulizia':
+        return `Pulizia ${entry.data.elemento}`;
+      case 'olio':
+        return `${entry.data.friggitrice} — ${entry.data.tipo_operazione}`;
+      case 'lotto_pf':
+        return `Lotto ${entry.data.codice_lotto} (${entry.data.nome_prodotto})`;
+      case 'lotto':
+        return `${entry.data.tipo} — ${entry.data.prodotto}`;
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteConfirm) return;
+    setDeleting(true);
+    setQuickError(null);
+
+    try {
+      if (deleteConfirm.mode === 'single') {
+        const entry = deleteConfirm.entry;
+        const tableMap: Record<DashboardFeedItem['kind'], string> = {
+          temp: 'temperature',
+          pulizia: 'pulizie',
+          olio: 'controllo_olio',
+          lotto: 'abbattitore_lotti',
+          lotto_pf: 'lotti_prodotti_finiti',
+        };
+        const { error } = await supabase
+          .from(tableMap[entry.kind])
+          .delete()
+          .eq('id', entry.data.id);
+
+        if (error) {
+          onSupabaseError(error);
+          setQuickError(`Eliminazione non riuscita: ${error.message}`);
+          return;
+        }
+        markAutoKeysAfterDeletion([entry.kind]);
+        setQuickSuccess(
+          `Registrazione "${getEntryLabel(entry)}" eliminata dal registro.`
+        );
+      } else {
+        const batches: Array<{
+          table: string;
+          ids: Array<string | number>;
+        }> = [
+          { table: 'temperature', ids: temperatures.map((t) => t.id) },
+          { table: 'pulizie', ids: pulizie.map((p) => p.id) },
+          { table: 'controllo_olio', ids: olio.map((o) => o.id) },
+          {
+            table: 'abbattitore_lotti',
+            ids: abbattitoreLotti.map((a) => a.id),
+          },
+          {
+            table: 'lotti_prodotti_finiti',
+            ids: lottiProdottiFiniti.map((pf) => pf.id),
+          },
+        ];
+
+        for (const batch of batches) {
+          if (batch.ids.length === 0) continue;
+          const { error } = await supabase
+            .from(batch.table)
+            .delete()
+            .in('id', batch.ids);
+          if (error) {
+            onSupabaseError(error);
+            setQuickError(
+              `Cancellazione registro (${batch.table}) non riuscita: ${error.message}`
+            );
+            return;
+          }
+        }
+
+        markAutoKeysAfterDeletion([
+          'temp',
+          'pulizia',
+          'olio',
+          'lotto',
+          'lotto_pf',
+        ]);
+        setQuickSuccess(
+          `Registro giornaliero cancellato (${totalTodayRecordsCount} registrazioni di oggi eliminate).`
+        );
+      }
+
+      setDeleteConfirm(null);
+      await onRefresh();
+    } catch (err) {
+      onSupabaseError(err);
+      setQuickError('Errore imprevisto durante la cancellazione dal registro.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const feed: DashboardFeedItem[] = [
     ...temperatures.map((t) => ({
       kind: 'temp' as const,
       id: `temp-${t.id}`,
@@ -441,6 +602,26 @@ export function DashboardOggi({
               onClick={() => setQuickSuccess(null)}
               aria-label="Chiudi avviso"
               className="p-1 text-emerald-800 hover:text-emerald-950 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {quickError && !quickModalOpen && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
+              <span>{quickError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQuickError(null)}
+              aria-label="Chiudi errore"
+              className="p-1 text-red-800 hover:text-red-950 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -760,13 +941,25 @@ export function DashboardOggi({
         </div>
 
         <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <h3 className="text-base font-bold text-slate-900">
               Ultime Registrazioni di Oggi
             </h3>
-            <span className="font-mono-tabular text-xs font-medium text-slate-500">
-              {feed.length} attività
-            </span>
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono-tabular text-xs font-medium text-slate-500">
+                {feed.length} attività
+              </span>
+              {totalTodayRecordsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm({ mode: 'clear' })}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Cancella Registro</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading && feed.length === 0 ? (
@@ -827,6 +1020,16 @@ export function DashboardOggi({
                             <span>Anomalia</span>
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({ mode: 'single', entry })
+                          }
+                          aria-label={`Elimina ${t.attrezzatura}`}
+                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-red-700 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -876,10 +1079,22 @@ export function DashboardOggi({
                           <span>Op. {p.operatore}</span>
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap shrink-0">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Eseguito</span>
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Eseguito</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({ mode: 'single', entry })
+                          }
+                          aria-label={`Elimina pulizia ${p.elemento}`}
+                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-red-700 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 }
@@ -932,6 +1147,16 @@ export function DashboardOggi({
                             <span>TPM &gt; 25%</span>
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({ mode: 'single', entry })
+                          }
+                          aria-label={`Elimina controllo ${o.friggitrice}`}
+                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-red-700 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -969,10 +1194,22 @@ export function DashboardOggi({
                           <span>Op. {pf.operatore || 'Morrone Cosimo'}</span>
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap shrink-0">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Lotto OK</span>
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Lotto OK</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({ mode: 'single', entry })
+                          }
+                          aria-label={`Elimina lotto ${pf.codice_lotto}`}
+                          className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-red-700 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 }
@@ -1003,9 +1240,21 @@ export function DashboardOggi({
                         <span>Op. {l.operatore}</span>
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-[#0F294A] whitespace-nowrap shrink-0">
-                      Registrato
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-semibold text-[#0F294A] whitespace-nowrap">
+                        Registrato
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({ mode: 'single', entry })
+                        }
+                        aria-label={`Elimina ${l.prodotto}`}
+                        className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-red-700 hover:bg-red-50 hover:border-red-200 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1192,6 +1441,33 @@ export function DashboardOggi({
           allergeni={allergeni}
         />
       </PrintPreviewModal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteConfirm)}
+        tone="danger"
+        title={
+          deleteConfirm?.mode === 'clear'
+            ? 'Cancella Registro di Oggi'
+            : 'Elimina Registrazione'
+        }
+        message={
+          deleteConfirm?.mode === 'clear'
+            ? `Vuoi eliminare tutte le ${totalTodayRecordsCount} registrazioni di oggi dal registro (temperature, pulizie, olio e lotti)? L'operazione non è reversibile.`
+            : deleteConfirm?.mode === 'single'
+            ? `Vuoi eliminare "${getEntryLabel(deleteConfirm.entry)}" delle ${formatTimeIT(
+                deleteConfirm.entry.created_at
+              )} dal registro?`
+            : ''
+        }
+        confirmLabel={
+          deleteConfirm?.mode === 'clear'
+            ? 'Sì, cancella registro'
+            : 'Sì, elimina'
+        }
+        loading={deleting}
+        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={() => void handleDeleteConfirm()}
+      />
     </>
   );
 }

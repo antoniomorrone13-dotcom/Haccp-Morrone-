@@ -29,12 +29,15 @@ import {
   formatDateIT,
   formatDateStringIT,
   formatDateTimeIT,
+  formatTimeIT,
   generateNextCodiceLotto,
   getSavedOperator,
+  getTodayDateKey,
   saveOperator,
   supabase,
 } from '../lib/supabase';
 import { downloadEtichettaProdottoPdf } from '../lib/pdfExport';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintPreviewModal } from './PrintPreviewModal';
 
 interface LottiEtichetteSectionProps {
@@ -192,6 +195,16 @@ export function LottiEtichetteSection({
   const [activeLabelPreview, setActiveLabelPreview] =
     useState<LabelPreviewData | null>(null);
   const [labelModalOpen, setLabelModalOpen] = useState(false);
+  const [duplicateProduzioneConfirm, setDuplicateProduzioneConfirm] = useState<{
+    nomeProdotto: string;
+    existingTime: string;
+    existingCodice: string;
+  } | null>(null);
+  const [deleteProdConfirm, setDeleteProdConfirm] = useState<
+    | { mode: 'single'; record: LottoProdottoFinitoRecord }
+    | { mode: 'clear' }
+    | null
+  >(null);
 
   // Active lots sorted newest first
   const lottiAttivi = useMemo(
@@ -720,7 +733,7 @@ export function LottiEtichetteSection({
     [lottiProdottiFiniti]
   );
 
-  const handleGeneraLottoEtichetta = async () => {
+  const executeGeneraLottoEtichetta = async () => {
     if (!selectedRicetta) return;
     setProduzioneFeedback(null);
 
@@ -798,6 +811,30 @@ export function LottiEtichetteSection({
     }
   };
 
+  const handleGeneraLottoEtichetta = async () => {
+    if (!selectedRicetta) return;
+    setProduzioneFeedback(null);
+
+    const todayKey = getTodayDateKey();
+    const targetName = selectedRicetta.nome_ricetta.trim().toLowerCase();
+    const existingToday = lottiProdottiFiniti.find(
+      (p) =>
+        p.nome_prodotto.trim().toLowerCase() === targetName &&
+        getTodayDateKey(new Date(p.created_at)) === todayKey
+    );
+
+    if (existingToday) {
+      setDuplicateProduzioneConfirm({
+        nomeProdotto: selectedRicetta.nome_ricetta,
+        existingTime: formatTimeIT(existingToday.created_at),
+        existingCodice: existingToday.codice_lotto,
+      });
+      return;
+    }
+
+    await executeGeneraLottoEtichetta();
+  };
+
   const openSavedProductionLabel = (record: LottoProdottoFinitoRecord) => {
     const ingredients = Array.isArray(record.ingredienti_lotti)
       ? record.ingredienti_lotti.map((i) => i.ingrediente)
@@ -814,28 +851,55 @@ export function LottiEtichetteSection({
     setLabelModalOpen(true);
   };
 
-  const handleDeleteLottoProdottoFinito = async (id: string | number) => {
-    setDeletingProdId(id);
+  const handleConfirmDeleteProd = async () => {
+    if (!deleteProdConfirm) return;
     setProduzioneFeedback(null);
+    setDeletingProdId(
+      deleteProdConfirm.mode === 'single' ? deleteProdConfirm.record.id : 'ALL'
+    );
     try {
-      const { error } = await supabase
-        .from('lotti_prodotti_finiti')
-        .delete()
-        .eq('id', id);
+      if (deleteProdConfirm.mode === 'single') {
+        const { error } = await supabase
+          .from('lotti_prodotti_finiti')
+          .delete()
+          .eq('id', deleteProdConfirm.record.id);
 
-      if (error) {
-        onSupabaseError(error);
+        if (error) {
+          onSupabaseError(error);
+          setProduzioneFeedback({
+            type: 'error',
+            text: `Eliminazione lotto non riuscita: ${error.message}`,
+          });
+          return;
+        }
         setProduzioneFeedback({
-          type: 'error',
-          text: `Eliminazione lotto non riuscita: ${error.message}`,
+          type: 'success',
+          text: `Lotto ${deleteProdConfirm.record.codice_lotto} eliminato dal registro.`,
         });
-        return;
+      } else {
+        const ids = lottiProdottiFiniti.map((p) => p.id);
+        if (ids.length > 0) {
+          const { error } = await supabase
+            .from('lotti_prodotti_finiti')
+            .delete()
+            .in('id', ids);
+
+          if (error) {
+            onSupabaseError(error);
+            setProduzioneFeedback({
+              type: 'error',
+              text: `Cancellazione registro lotti non riuscita: ${error.message}`,
+            });
+            return;
+          }
+        }
+        setProduzioneFeedback({
+          type: 'success',
+          text: `Registro lotti prodotti finiti cancellato (${ids.length} lotti eliminati).`,
+        });
       }
 
-      setProduzioneFeedback({
-        type: 'success',
-        text: 'Lotto di produzione eliminato.',
-      });
+      setDeleteProdConfirm(null);
       await onDataChanged();
     } catch (err) {
       onSupabaseError(err);
@@ -1828,13 +1892,25 @@ export function LottiEtichetteSection({
 
             {/* Storico Lotti Prodotti Finiti */}
             <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
                   Storico Lotti Prodotti Finiti
                 </h3>
-                <span className="font-mono-tabular text-xs font-semibold text-slate-500">
-                  {lottiProdottiFiniti.length} lotti
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono-tabular text-xs font-semibold text-slate-500">
+                    {lottiProdottiFiniti.length} lotti
+                  </span>
+                  {lottiProdottiFiniti.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteProdConfirm({ mode: 'clear' })}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Cancella Registro</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {loading && lottiProdottiFiniti.length === 0 ? (
@@ -1896,7 +1972,7 @@ export function LottiEtichetteSection({
                           type="button"
                           disabled={deletingProdId === prod.id}
                           onClick={() =>
-                            void handleDeleteLottoProdottoFinito(prod.id)
+                            setDeleteProdConfirm({ mode: 'single', record: prod })
                           }
                           aria-label={`Elimina lotto ${prod.codice_lotto}`}
                           className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
@@ -2010,6 +2086,51 @@ export function LottiEtichetteSection({
           </div>
         )}
       </PrintPreviewModal>
+
+      {/* Conferma controllo produzione già inserito oggi */}
+      <ConfirmActionModal
+        open={Boolean(duplicateProduzioneConfirm)}
+        tone="warning"
+        title="Controllo già inserito"
+        message={
+          duplicateProduzioneConfirm
+            ? `Il lotto per "${duplicateProduzioneConfirm.nomeProdotto}" (${duplicateProduzioneConfirm.existingCodice}) è già stato inserito oggi alle ${duplicateProduzioneConfirm.existingTime}. Già inserito: continuare?`
+            : ''
+        }
+        confirmLabel="Sì, continua e genera"
+        loading={savingProduzione}
+        onCancel={() => setDuplicateProduzioneConfirm(null)}
+        onConfirm={() => {
+          setDuplicateProduzioneConfirm(null);
+          void executeGeneraLottoEtichetta();
+        }}
+      />
+
+      {/* Conferma eliminazione dal registro lotti */}
+      <ConfirmActionModal
+        open={Boolean(deleteProdConfirm)}
+        tone="danger"
+        title={
+          deleteProdConfirm?.mode === 'clear'
+            ? 'Cancella Registro Lotti'
+            : 'Elimina Lotto Prodotto Finito'
+        }
+        message={
+          deleteProdConfirm?.mode === 'clear'
+            ? `Vuoi eliminare tutti i ${lottiProdottiFiniti.length} lotti dallo storico prodotti finiti? L'operazione non è reversibile.`
+            : deleteProdConfirm?.mode === 'single'
+            ? `Vuoi eliminare il lotto ${deleteProdConfirm.record.codice_lotto} (${deleteProdConfirm.record.nome_prodotto}) dal registro?`
+            : ''
+        }
+        confirmLabel={
+          deleteProdConfirm?.mode === 'clear'
+            ? 'Sì, cancella registro'
+            : 'Sì, elimina'
+        }
+        loading={Boolean(deletingProdId)}
+        onCancel={() => setDeleteProdConfirm(null)}
+        onConfirm={() => void handleConfirmDeleteProd()}
+      />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   Sparkles,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -22,16 +23,25 @@ import {
   ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
+  AUTO_FULL_23_DATE_KEY,
+  AUTO_MONTHLY_PULIZIE_KEY,
+  AUTO_WEEKLY_PULIZIE_KEY,
   formatDateIT,
   formatTimeIT,
+  getMonthKey,
   getSavedOperator,
+  getTodayDateKey,
   getWeekBoundsISO,
+  isAfterMonthlyPulizieDeadline,
+  isAfterPulizieAutoDeadline,
+  isAfterWeeklyPulizieDeadline,
   isDailyZonaPuliziaRecord,
   isPeriodicPuliziaRecord,
   matchesPeriodicPulizia,
   saveOperator,
   supabase,
 } from '../lib/supabase';
+import { ConfirmActionModal } from './ConfirmActionModal';
 
 interface PulizieSectionProps {
   records: PuliziaRecord[];
@@ -86,6 +96,17 @@ export function PulizieSection({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    action: PendingAction;
+    label: string;
+    existingInfo: string;
+  } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; record: PuliziaRecord }
+    | { mode: 'clear' }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   const salvaSpuntaGiornaliera = async (zona: ZonaPulizia, opNome: string) => {
     setSavingKey(`daily-${zona}`);
@@ -188,24 +209,60 @@ export function PulizieSection({
     }
   };
 
-  const handleZonaClick = (zona: ZonaPulizia) => {
-    if (savingKey) return;
+  const proceedWithAction = (action: PendingAction) => {
     if (!operatore.trim()) {
       setModalOperatore('');
-      setPendingAction({ kind: 'daily', zona });
+      setPendingAction(action);
       return;
     }
-    void salvaSpuntaGiornaliera(zona, operatore);
+    if (action.kind === 'daily') {
+      void salvaSpuntaGiornaliera(action.zona, operatore);
+    } else {
+      void salvaSpuntaPeriodica(action.item, operatore);
+    }
+  };
+
+  const handleZonaClick = (zona: ZonaPulizia) => {
+    if (savingKey) return;
+    const existing = getLatestForZona(zona);
+    if (existing) {
+      setDuplicateConfirm({
+        action: { kind: 'daily', zona },
+        label: zona,
+        existingInfo: `già inserito oggi alle ${formatTimeIT(
+          existing.created_at
+        )} (Op. ${existing.operatore})`,
+      });
+      return;
+    }
+    proceedWithAction({ kind: 'daily', zona });
   };
 
   const handlePeriodicClick = (item: PuliziaPeriodicaItem) => {
     if (savingKey) return;
-    if (!operatore.trim()) {
-      setModalOperatore('');
-      setPendingAction({ kind: 'periodic', item });
+    const existing =
+      item.frequenza === 'settimanale'
+        ? getLatestWeekly(item)
+        : getLatestMonthly(item);
+    if (existing) {
+      const sameDay =
+        getTodayDateKey(new Date(existing.created_at)) === getTodayDateKey();
+      setDuplicateConfirm({
+        action: { kind: 'periodic', item },
+        label: item.elemento,
+        existingInfo: sameDay
+          ? `già inserito oggi alle ${formatTimeIT(existing.created_at)} (Op. ${
+              existing.operatore
+            })`
+          : `già inserito il ${formatDateIT(
+              existing.created_at
+            )} alle ${formatTimeIT(existing.created_at)} (Op. ${
+              existing.operatore
+            })`,
+      });
       return;
     }
-    void salvaSpuntaPeriodica(item, operatore);
+    proceedWithAction({ kind: 'periodic', item });
   };
 
   const handleConfirmModal = async (e: FormEvent) => {
@@ -257,6 +314,86 @@ export function PulizieSection({
     (a, b) =>
       new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   );
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      if (deleteConfirm.mode === 'single') {
+        const { error } = await supabase
+          .from('pulizie')
+          .delete()
+          .eq('id', deleteConfirm.record.id);
+        if (error) {
+          onSupabaseError(error);
+          setFeedback({
+            type: 'error',
+            text: `Eliminazione non riuscita: ${error.message}`,
+          });
+          return;
+        }
+      } else {
+        const ids = historyRecords.map((r) => r.id);
+        if (ids.length > 0) {
+          const { error } = await supabase
+            .from('pulizie')
+            .delete()
+            .in('id', ids);
+          if (error) {
+            onSupabaseError(error);
+            setFeedback({
+              type: 'error',
+              text: `Cancellazione registro non riuscita: ${error.message}`,
+            });
+            return;
+          }
+        }
+      }
+
+      const currentNow = new Date();
+      try {
+        if (isAfterPulizieAutoDeadline(currentNow)) {
+          localStorage.setItem(
+            AUTO_FULL_23_DATE_KEY,
+            getTodayDateKey(currentNow)
+          );
+        }
+        if (isAfterWeeklyPulizieDeadline(currentNow)) {
+          localStorage.setItem(
+            AUTO_WEEKLY_PULIZIE_KEY,
+            getWeekBoundsISO(currentNow).weekKey
+          );
+        }
+        if (isAfterMonthlyPulizieDeadline(currentNow)) {
+          localStorage.setItem(
+            AUTO_MONTHLY_PULIZIE_KEY,
+            getMonthKey(currentNow)
+          );
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      setFeedback({
+        type: 'success',
+        text:
+          deleteConfirm.mode === 'single'
+            ? `Pulizia "${deleteConfirm.record.zona}" eliminata dal registro.`
+            : 'Registro pulizie cancellato.',
+      });
+      setDeleteConfirm(null);
+      await onRecordSaved();
+    } catch (err) {
+      onSupabaseError(err);
+      setFeedback({
+        type: 'error',
+        text: 'Errore imprevisto durante la cancellazione.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -686,18 +823,28 @@ export function PulizieSection({
 
       {/* Storico Pulizie (Oggi + Periodiche Settimanali/Mensili) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900">
               Registro Pulizie (Oggi e Periodiche del Mese)
             </h3>
             <p className="text-xs text-slate-500">
-              Include spunte giornaliere odierne e interventi settimanali/mensili del periodo corrente.
+              Include spunte giornaliere odierne e interventi settimanali/mensili del periodo corrente ·{' '}
+              <span className="font-mono-tabular font-semibold">
+                {historyRecords.length} registrazioni
+              </span>
             </p>
           </div>
-          <span className="font-mono-tabular text-xs font-semibold text-slate-500">
-            {historyRecords.length} registrazioni
-          </span>
+          {historyRecords.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDeleteConfirm({ mode: 'clear' })}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Cancella Registro</span>
+            </button>
+          )}
         </div>
 
         {loading && historyRecords.length === 0 ? (
@@ -756,10 +903,22 @@ export function PulizieSection({
                       Op. {rec.operatore}
                     </span>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap shrink-0 self-start sm:self-center">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Completato</span>
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800 whitespace-nowrap">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Completato</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteConfirm({ mode: 'single', record: rec })
+                      }
+                      aria-label={`Elimina pulizia ${rec.zona}`}
+                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -827,6 +986,46 @@ export function PulizieSection({
           </form>
         </div>
       )}
+
+      <ConfirmActionModal
+        open={Boolean(duplicateConfirm)}
+        title="Controllo già inserito"
+        message={
+          duplicateConfirm
+            ? `Il controllo "${duplicateConfirm.label}" risulta ${duplicateConfirm.existingInfo}. Continuare?`
+            : ''
+        }
+        confirmLabel="Continua"
+        tone="warning"
+        onCancel={() => setDuplicateConfirm(null)}
+        onConfirm={() => {
+          if (!duplicateConfirm) return;
+          const action = duplicateConfirm.action;
+          setDuplicateConfirm(null);
+          proceedWithAction(action);
+        }}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(deleteConfirm)}
+        title={
+          deleteConfirm?.mode === 'single'
+            ? 'Elimina Registrazione'
+            : 'Cancella Registro Pulizie'
+        }
+        message={
+          deleteConfirm?.mode === 'single'
+            ? `Vuoi eliminare la pulizia "${deleteConfirm.record.zona} · ${deleteConfirm.record.elemento}" dal registro?`
+            : `Vuoi cancellare tutte le ${historyRecords.length} registrazioni presenti nel registro pulizie?`
+        }
+        confirmLabel={
+          deleteConfirm?.mode === 'single' ? 'Elimina' : 'Cancella Registro'
+        }
+        tone="danger"
+        loading={deleting}
+        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }
