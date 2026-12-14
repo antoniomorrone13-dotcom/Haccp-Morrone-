@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   ATTREZZATURE_CONFIG,
   AttrezzaturaItem,
+  ControlloOlioRecord,
   DEFAULT_ATTREZZATURE,
   DEFAULT_SHELF_LIFE_ITEMS,
   IngredienteLottoAbbinato,
@@ -214,7 +215,7 @@ export function generateStaggeredTemperatureTimestamps(
 ): string[] {
   if (count <= 0) return [];
   const nowMs = nowDate.getTime();
-  const dayStart = new Date(
+  const dayStartMs = new Date(
     nowDate.getFullYear(),
     nowDate.getMonth(),
     nowDate.getDate(),
@@ -223,44 +224,64 @@ export function generateStaggeredTemperatureTimestamps(
     0,
     0
   ).getTime();
-  const maxEndMs = Math.max(dayStart + 30_000, nowMs - 60_000);
 
-  const targetStart = new Date(
+  const windowStartMs = new Date(
     nowDate.getFullYear(),
     nowDate.getMonth(),
     nowDate.getDate(),
-    7,
-    10 + Math.floor(Math.random() * 4),
-    Math.floor(Math.random() * 50),
+    8,
+    0,
+    0,
     0
   ).getTime();
 
-  const gaps: number[] = [];
-  let totalSpan = 0;
-  for (let i = 1; i < count; i++) {
-    const gapMs = (120 + Math.floor(Math.random() * 121)) * 1000; // 2-4 min
-    gaps.push(gapMs);
-    totalSpan += gapMs;
+  const windowEndMs = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+    19,
+    58,
+    0,
+    0
+  ).getTime();
+
+  let effectiveStartMs: number;
+  let effectiveEndMs: number;
+
+  if (nowMs >= windowEndMs) {
+    effectiveStartMs = windowStartMs;
+    effectiveEndMs = windowEndMs;
+  } else if (nowMs > windowStartMs + 120_000) {
+    effectiveStartMs = windowStartMs;
+    effectiveEndMs = Math.min(windowEndMs, nowMs - 60_000);
+  } else {
+    effectiveEndMs = Math.max(dayStartMs + 60_000, nowMs - 60_000);
+    effectiveStartMs = Math.max(
+      dayStartMs,
+      effectiveEndMs - Math.max(1, count) * 4 * 60_000
+    );
   }
 
+  const totalSpanMs = Math.max(60_000, effectiveEndMs - effectiveStartMs);
+
+  if (count === 1) {
+    const singleMs =
+      effectiveStartMs + Math.floor(Math.random() * (totalSpanMs + 1));
+    return [new Date(Math.min(effectiveEndMs, singleMs)).toISOString()];
+  }
+
+  const slotSize = totalSpanMs / count;
   const timestamps: number[] = [];
-  if (targetStart + totalSpan <= maxEndMs) {
-    let cursor = targetStart;
-    timestamps.push(cursor);
-    for (const gap of gaps) {
-      cursor += gap;
-      timestamps.push(cursor);
-    }
-  } else {
-    const availableSpan = Math.max(30_000, maxEndMs - dayStart);
-    const scale = totalSpan > availableSpan ? availableSpan / totalSpan : 1;
-    const scaledSpan = totalSpan * scale;
-    let cursor = Math.max(dayStart, maxEndMs - scaledSpan);
-    timestamps.push(cursor);
-    for (const gap of gaps) {
-      cursor += Math.round(gap * scale);
-      timestamps.push(Math.min(maxEndMs, cursor));
-    }
+
+  for (let i = 0; i < count; i++) {
+    const slotStart = effectiveStartMs + i * slotSize;
+    const jitterMin = slotSize * 0.15;
+    const jitterRange = Math.max(0, slotSize * 0.7);
+    const ts = Math.round(slotStart + jitterMin + Math.random() * jitterRange);
+    const prev = timestamps.length > 0 ? timestamps[timestamps.length - 1] + 5_000 : effectiveStartMs;
+    timestamps.push(
+      Math.min(effectiveEndMs, Math.max(prev, ts))
+    );
   }
 
   return timestamps.map((ms) => new Date(ms).toISOString());
@@ -325,8 +346,129 @@ export function generateStaggeredOlioTpmTimestamps(
   return timestamps.map((ms) => new Date(ms).toISOString());
 }
 
+export const TPM_BASELINE_START_DATE = '2026-12-14';
+
+function diffCalendarDays(startYmd: string, endYmd: string): number {
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  const [ey, em, ed] = endYmd.split('-').map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return 0;
+  const startUtc = Date.UTC(sy, sm - 1, sd);
+  const endUtc = Date.UTC(ey, em - 1, ed);
+  return Math.max(0, Math.round((endUtc - startUtc) / 86_400_000));
+}
+
+function seededDailyTpmIncrement(friggitrice: string, dateKey: string): number {
+  const seedInput = `${friggitrice}::${dateKey}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seedInput.length; i++) {
+    hash ^= seedInput.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  // 9 possible half-point steps between 1.0% and 5.0%: 1.0, 1.5, 2.0, ..., 5.0
+  const steps = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+  const idx = (hash >>> 0) % steps.length;
+  return steps[idx];
+}
+
+function addDaysYmd(startYmd: string, daysToAdd: number): string {
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  if (!sy || !sm || !sd) return startYmd;
+  const d = new Date(Date.UTC(sy, sm - 1, sd + daysToAdd));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function calculateTpmForFryer(
+  friggitrice: string,
+  olioRecords: ControlloOlioRecord[],
+  targetDate = new Date()
+): {
+  tpm: number;
+  daysElapsed: number;
+  cycleStartDateKey: string;
+  fromCambioOlio: boolean;
+} {
+  const targetDateKey = getTodayDateKey(targetDate);
+
+  let latestCambioKey: string | null = null;
+  let latestCambioMs = -1;
+  for (const r of olioRecords) {
+    if (r.friggitrice !== friggitrice) continue;
+    if (!r.tipo_operazione.toLowerCase().includes('cambio')) continue;
+    const recKey = getTodayDateKey(new Date(r.created_at));
+    if (recKey > targetDateKey) continue;
+    const recMs = new Date(r.created_at).getTime();
+    if (
+      !latestCambioKey ||
+      recKey > latestCambioKey ||
+      (recKey === latestCambioKey && recMs > latestCambioMs)
+    ) {
+      latestCambioKey = recKey;
+      latestCambioMs = recMs;
+    }
+  }
+
+  const useCambioOlio =
+    Boolean(latestCambioKey) && latestCambioKey! >= TPM_BASELINE_START_DATE;
+
+  const cycleStartDateKey = useCambioOlio
+    ? (latestCambioKey as string)
+    : TPM_BASELINE_START_DATE;
+
+  const daysElapsed = diffCalendarDays(cycleStartDateKey, targetDateKey);
+
+  if (daysElapsed === 0) {
+    return {
+      tpm: 3,
+      daysElapsed: 0,
+      cycleStartDateKey,
+      fromCambioOlio: useCambioOlio,
+    };
+  }
+
+  let anchorTpm = 3;
+  let anchorDateKey = cycleStartDateKey;
+  let anchorMs = -1;
+
+  for (const r of olioRecords) {
+    if (r.friggitrice !== friggitrice) continue;
+    if (r.valore_tpm === null || r.valore_tpm === undefined) continue;
+    if (r.tipo_operazione.toLowerCase().includes('cambio')) continue;
+    const recKey = getTodayDateKey(new Date(r.created_at));
+    if (recKey < cycleStartDateKey || recKey >= targetDateKey) continue;
+    const recMs = new Date(r.created_at).getTime();
+    if (useCambioOlio && recMs <= latestCambioMs) continue;
+    if (
+      recKey > anchorDateKey ||
+      (recKey === anchorDateKey && recMs > anchorMs)
+    ) {
+      anchorDateKey = recKey;
+      anchorMs = recMs;
+      anchorTpm = Number(r.valore_tpm);
+    }
+  }
+
+  const stepDays = diffCalendarDays(anchorDateKey, targetDateKey);
+  let tpm = anchorTpm;
+  for (let d = 1; d <= stepDays; d++) {
+    const dayKey = addDaysYmd(anchorDateKey, d);
+    tpm += seededDailyTpmIncrement(friggitrice, dayKey);
+  }
+
+  tpm = Math.round(tpm * 10) / 10;
+
+  return {
+    tpm,
+    daysElapsed,
+    cycleStartDateKey,
+    fromCambioOlio: useCambioOlio,
+  };
+}
+
 export function generateRealisticTpmValue(): number {
-  return Math.round((9 + Math.random() * 8.5) * 2) / 2;
+  return 3;
 }
 
 export function generateStaggeredPulizieAfternoonTimestamps(

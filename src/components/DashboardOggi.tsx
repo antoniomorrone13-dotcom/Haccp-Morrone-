@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Droplet,
   FileText,
+  History,
   PackageCheck,
   RefreshCw,
   ShieldCheck,
@@ -36,11 +37,11 @@ import {
   AUTO_GASTRONOMIA_DATE_KEY,
   AUTO_MONTHLY_PULIZIE_KEY,
   AUTO_WEEKLY_PULIZIE_KEY,
+  calculateTpmForFryer,
   formatDateStringIT,
   formatTimeIT,
   generateBancoGastronomiaTimestamp,
   generateRealisticTemperatureValue,
-  generateRealisticTpmValue,
   generateStaggeredOlioTpmTimestamps,
   generateStaggeredPulizieAfternoonTimestamps,
   generateStaggeredTemperatureTimestamps,
@@ -65,6 +66,7 @@ import { downloadDailyReportPdf } from '../lib/pdfExport';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintableDailyReport } from './PrintableDailyReport';
 import { PrintPreviewModal } from './PrintPreviewModal';
+import { StoricoCompletoModal } from './StoricoCompletoModal';
 
 type DashboardFeedItem =
   | { kind: 'temp'; id: string; created_at: string; data: TemperatureRecord }
@@ -86,6 +88,7 @@ interface DashboardOggiProps {
   abbattitoreLotti: AbbattitoreLottoRecord[];
   lottiProdottiFiniti: LottoProdottoFinitoRecord[];
   olio: ControlloOlioRecord[];
+  allOlio?: ControlloOlioRecord[];
   allergeni: AllergeneProdottoRecord[];
   loading: boolean;
   onRefresh: () => Promise<void> | void;
@@ -103,6 +106,7 @@ export function DashboardOggi({
   abbattitoreLotti,
   lottiProdottiFiniti,
   olio,
+  allOlio = olio,
   allergeni,
   loading,
   onRefresh,
@@ -112,6 +116,7 @@ export function DashboardOggi({
   onSupabaseError,
 }: DashboardOggiProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [storicoOpen, setStoricoOpen] = useState(false);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
   const [quickOperator, setQuickOperator] = useState('Morrone Cosimo');
   const [quickSaving, setQuickSaving] = useState(false);
@@ -293,14 +298,17 @@ export function DashboardOggi({
           missingTpmFryers.length,
           currentNow
         );
-        const olioPayload = missingTpmFryers.map((frig, idx) => ({
-          created_at: olioTimestamps[idx],
-          friggitrice: frig,
-          tipo_operazione: 'Test TPM (% Composti Polari)',
-          valore_tpm: generateRealisticTpmValue(),
-          conforme: true,
-          operatore: opName,
-        }));
+        const olioPayload = missingTpmFryers.map((frig, idx) => {
+          const tpmVal = calculateTpmForFryer(frig, allOlio, currentNow).tpm;
+          return {
+            created_at: olioTimestamps[idx],
+            friggitrice: frig,
+            tipo_operazione: 'Test TPM (% Composti Polari)',
+            valore_tpm: tpmVal,
+            conforme: tpmVal <= 25,
+            operatore: opName,
+          };
+        });
 
         const { error: olioErr } = await supabase
           .from('controllo_olio')
@@ -553,6 +561,15 @@ export function DashboardOggi({
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               <span>Aggiorna Dati</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStoricoOpen(true)}
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#0F294A] bg-white px-4 py-2.5 text-sm font-bold text-[#0F294A] hover:bg-blue-50 active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <History className="h-4 w-4" />
+              <span>Storico dall&apos;Inizio</span>
             </button>
 
             {onOpenEmployeeAccess && (
@@ -1325,7 +1342,7 @@ export function DashboardOggi({
               missingTpmFryers.length === 0 ? (
                 <p className="font-semibold text-emerald-800">
                   {missingGastronomiaTemperatures.length > 0 && !canRegisterGastronomiaNow
-                    ? 'Tutte le 13 attrezzature del mattino e i test TPM risultano completati. Piano gastronomia (11:00–19:00) e pulizie pomeridiane (13:00–18:00) attendono la rispettiva fascia, con completamento automatico alle 23:00.'
+                    ? 'Tutte le 13 attrezzature refrigerate e i test TPM risultano completati. Piano gastronomia (11:00–19:00) e pulizie pomeridiane (13:00–18:00) attendono la rispettiva fascia, con completamento automatico alle 23:00.'
                     : missingPulizie.length > 0 && !canRegisterPulizieNow
                     ? 'Temperature e test TPM completati. Le pulizie avvengono dopo le 13:00 (13:00 – 18:00) o in automatico entro le 23:00.'
                     : `Tutte le attrezzature (${attrezzatureTotali}/${attrezzatureTotali}), le macro-zone di pulizia (${totalStazioniPulizie}/${totalStazioniPulizie}) e i test TPM olio sono già completati al 100% oggi.`}
@@ -1337,7 +1354,7 @@ export function DashboardOggi({
                   </p>
                   <ul className="list-disc pl-5 font-semibold text-slate-900 space-y-0.5 pt-1">
                     <li>
-                      {quickFillTemperaturesCount} attrezzature mancanti (valori conformi alle soglie di legge)
+                      {quickFillTemperaturesCount} attrezzature mancanti (valori conformi nella fascia 08:00 – 20:00)
                     </li>
                     <li>
                       {quickFillPulizieCount} macro-zone di pulizia mancanti (fascia 13:00 – 18:00)
@@ -1467,6 +1484,12 @@ export function DashboardOggi({
         loading={deleting}
         onCancel={() => setDeleteConfirm(null)}
         onConfirm={() => void handleDeleteConfirm()}
+      />
+
+      <StoricoCompletoModal
+        open={storicoOpen}
+        onClose={() => setStoricoOpen(false)}
+        onSupabaseError={onSupabaseError}
       />
     </>
   );

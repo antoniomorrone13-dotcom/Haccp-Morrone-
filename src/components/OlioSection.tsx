@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,13 +11,14 @@ import {
 } from 'lucide-react';
 import {
   ControlloOlioRecord,
-  FRIGGITRICI,
   FriggitriceNome,
   OPERAZIONI_OLIO,
   TipoOperazioneOlio,
 } from '../types/haccp';
 import {
   AUTO_FULL_23_DATE_KEY,
+  calculateTpmForFryer,
+  formatDateStringIT,
   formatDateTimeIT,
   formatTimeIT,
   getSavedOperator,
@@ -47,7 +48,16 @@ export function OlioSection({
   const [tipoOperazione, setTipoOperazione] = useState<TipoOperazioneOlio>(
     'Test TPM (% Composti Polari)'
   );
-  const [tpmStr, setTpmStr] = useState<string>('12');
+  const expectedTpmInfo = useMemo(
+    () => calculateTpmForFryer(friggitrice, records),
+    [friggitrice, records]
+  );
+  const [tpmStr, setTpmStr] = useState<string>(() =>
+    String(calculateTpmForFryer('Friggitrice Gastronomia', records).tpm)
+  );
+  useEffect(() => {
+    setTpmStr(String(expectedTpmInfo.tpm));
+  }, [friggitrice, expectedTpmInfo.tpm]);
   const [operatore, setOperatore] = useState<string>(() => getSavedOperator());
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -79,7 +89,7 @@ export function OlioSection({
 
   const adjustTpm = (delta: number) => {
     const base = isTpmValido ? tpmNum : 0;
-    const next = Math.max(0, Math.round((base + delta) * 10) / 10);
+    const next = Math.max(0, Math.round((base + delta) * 100) / 100);
     setTpmStr(String(next));
   };
 
@@ -251,8 +261,8 @@ export function OlioSection({
         <p>
           <strong>Controllo automatico Test TPM (ore 23:00):</strong>{' '}
           {isAfterPulizieAutoDeadline()
-            ? 'Ore 23:00 raggiunte: eventuale Test TPM mancante per le due friggitrici viene completato in automatico.'
-            : 'Se il Test TPM di una friggitrice non viene registrato manualmente entro le 23:00, verrà registrato automaticamente.'}
+            ? 'Ore 23:00 raggiunte: eventuale Test TPM mancante per Gastronomia e Pizzeria (Vasca SX / Vasca DX) viene completato in automatico.'
+            : 'Se il Test TPM di una friggitrice o vasca (Gastronomia, Pizzeria SX, Pizzeria DX) non viene registrato manualmente entro le 23:00, verrà registrato automaticamente.'}
         </p>
       </div>
 
@@ -263,29 +273,62 @@ export function OlioSection({
         {/* 1. Friggitrice */}
         <div className="space-y-2.5">
           <label className="block text-sm font-bold text-slate-800">
-            1. Friggitrice
+            1. Friggitrice / Vasca
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {FRIGGITRICI.map((f) => {
-              const active = friggitrice === f;
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => {
-                    setFriggitrice(f);
-                    setFeedback(null);
-                  }}
-                  className={`min-h-[58px] rounded-xl px-4 py-3 text-sm sm:text-base font-bold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#0F294A] text-white shadow-sm'
-                      : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  {f}
-                </button>
-              );
-            })}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+            <button
+              type="button"
+              onClick={() => {
+                setFriggitrice('Friggitrice Gastronomia');
+                setFeedback(null);
+              }}
+              className={`min-h-[60px] rounded-xl px-4 py-3 text-sm sm:text-base font-bold transition-all cursor-pointer ${
+                friggitrice === 'Friggitrice Gastronomia'
+                  ? 'bg-[#0F294A] text-white shadow-sm'
+                  : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              Friggitrice Gastronomia
+            </button>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-500">
+                Friggitrice Pizzeria (Doppia Vasca)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(
+                  [
+                    {
+                      value: 'Friggitrice Pizzeria (Vasca SX)',
+                      shortLabel: 'Vasca SX',
+                    },
+                    {
+                      value: 'Friggitrice Pizzeria (Vasca DX)',
+                      shortLabel: 'Vasca DX',
+                    },
+                  ] as const
+                ).map((tank) => {
+                  const active = friggitrice === tank.value;
+                  return (
+                    <button
+                      key={tank.value}
+                      type="button"
+                      onClick={() => {
+                        setFriggitrice(tank.value);
+                        setFeedback(null);
+                      }}
+                      className={`min-h-[60px] rounded-xl px-3 py-3 text-sm sm:text-base font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#0F294A] text-white shadow-sm'
+                          : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tank.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -348,7 +391,7 @@ export function OlioSection({
                   <input
                     id="olio-tpm"
                     type="number"
-                    step="0.5"
+                    step="0.1"
                     min="0"
                     inputMode="decimal"
                     value={tpmStr}
@@ -375,6 +418,23 @@ export function OlioSection({
                   <Plus className="h-5 w-5" />
                 </button>
               </div>
+              <p className="text-xs text-slate-500">
+                Ciclo olio giorno{' '}
+                <strong className="font-mono-tabular text-slate-800">
+                  {expectedTpmInfo.daysElapsed + 1}
+                </strong>{' '}
+                · Previsto oggi:{' '}
+                <strong className="font-mono-tabular text-[#0F294A]">
+                  {expectedTpmInfo.tpm}%
+                </strong>{' '}
+                (+1%–5% variabile al giorno{' '}
+                {expectedTpmInfo.fromCambioOlio
+                  ? `da cambio del ${formatDateStringIT(
+                      expectedTpmInfo.cycleStartDateKey
+                    )}`
+                  : `dal ${formatDateStringIT(expectedTpmInfo.cycleStartDateKey)}`}
+                )
+              </p>
             </div>
           )}
 

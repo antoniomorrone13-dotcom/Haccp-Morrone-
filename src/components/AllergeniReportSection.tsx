@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   FileSpreadsheet,
+  History,
   Pencil,
   Plus,
   Printer,
@@ -54,6 +55,7 @@ import {
   PrintableShelfLifeDocument,
   ShelfLifeTableView,
 } from './ShelfLifeTableView';
+import { StoricoCompletoModal } from './StoricoCompletoModal';
 
 export type ReportTab =
   | 'libro_allergeni'
@@ -109,6 +111,7 @@ export function AllergeniReportSection({
   const [activeTab, setActiveTab] = useState<ReportTab>('libro_allergeni');
   const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>('dipendenti');
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [storicoOpen, setStoricoOpen] = useState(false);
   const [shelfLifePreviewItems, setShelfLifePreviewItems] = useState<
     ShelfLifeItem[]
   >(() => loadShelfLifeItems());
@@ -468,6 +471,15 @@ export function AllergeniReportSection({
 
           {activeTab !== 'accesso_usl' && (
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStoricoOpen(true)}
+                className="min-h-[50px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#0F294A] bg-white px-4 py-2.5 text-sm font-bold text-[#0F294A] hover:bg-blue-50 active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <History className="h-4 w-4" />
+                <span>Storico dall&apos;Inizio</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleOpenDailyReportPreview}
@@ -1475,6 +1487,12 @@ export function AllergeniReportSection({
       </div>
         )}
       </PrintPreviewModal>
+
+      <StoricoCompletoModal
+        open={storicoOpen}
+        onClose={() => setStoricoOpen(false)}
+        onSupabaseError={onSupabaseError}
+      />
     </div>
   );
 }

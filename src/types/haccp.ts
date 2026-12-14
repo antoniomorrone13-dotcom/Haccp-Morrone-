@@ -9,11 +9,13 @@ export type NavSection =
 
 export type FriggitriceNome =
   | 'Friggitrice Gastronomia'
-  | 'Friggitrice Pizzeria';
+  | 'Friggitrice Pizzeria (Vasca SX)'
+  | 'Friggitrice Pizzeria (Vasca DX)';
 
 export const FRIGGITRICI: FriggitriceNome[] = [
   'Friggitrice Gastronomia',
-  'Friggitrice Pizzeria',
+  'Friggitrice Pizzeria (Vasca SX)',
+  'Friggitrice Pizzeria (Vasca DX)',
 ];
 
 export type TipoOperazioneOlio =

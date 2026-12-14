@@ -37,12 +37,12 @@ import {
   AUTO_WEEKLY_PULIZIE_KEY,
   AUTO_YESTERDAY_23_DATE_KEY,
   SupabaseErrorInfo,
+  calculateTpmForFryer,
   computeSha256Hex,
   formatDateTimeIT,
   formatRemainingTimeIT,
   generateBancoGastronomiaTimestamp,
   generateRealisticTemperatureValue,
-  generateRealisticTpmValue,
   generateStaggeredOlioTpmTimestamps,
   generateStaggeredPeriodicPulizieTimestamps,
   generateStaggeredPulizieAfternoonTimestamps,
@@ -230,7 +230,8 @@ export default function App() {
     async (
       currentTemps: TemperatureRecord[],
       currentPulizie: PuliziaRecord[],
-      currentTodayOlio: ControlloOlioRecord[]
+      currentTodayOlio: ControlloOlioRecord[],
+      allOlioRecords: ControlloOlioRecord[]
     ): Promise<{
       tempsInserted: boolean;
       pulizieInserted: boolean;
@@ -382,14 +383,17 @@ export default function App() {
             missingTpmFryers.length,
             now
           );
-          const olioPayload = missingTpmFryers.map((frig, idx) => ({
-            created_at: tpmTimestamps[idx],
-            friggitrice: frig,
-            tipo_operazione: 'Test TPM (% Composti Polari)',
-            valore_tpm: generateRealisticTpmValue(),
-            conforme: true,
-            operatore: opName,
-          }));
+          const olioPayload = missingTpmFryers.map((frig, idx) => {
+            const tpmVal = calculateTpmForFryer(frig, allOlioRecords, now).tpm;
+            return {
+              created_at: tpmTimestamps[idx],
+              friggitrice: frig,
+              tipo_operazione: 'Test TPM (% Composti Polari)',
+              valore_tpm: tpmVal,
+              conforme: tpmVal <= 25,
+              operatore: opName,
+            };
+          });
 
           const { error } = await supabase
             .from('controllo_olio')
@@ -435,7 +439,7 @@ export default function App() {
     autoYesterday23LockRef.current = true;
     try {
       const { start, end } = getDayBoundsISO(yesterdayKey);
-      const [yTempRes, yPulRes, yOlioRes] = await Promise.all([
+      const [yTempRes, yPulRes, yOlioRes, yCambioRes] = await Promise.all([
         supabase
           .from('temperature')
           .select('*')
@@ -451,6 +455,13 @@ export default function App() {
           .select('*')
           .gte('created_at', start)
           .lte('created_at', end),
+        supabase
+          .from('controllo_olio')
+          .select('*')
+          .eq('tipo_operazione', 'Cambio Olio Completo')
+          .lte('created_at', end)
+          .order('created_at', { ascending: false })
+          .limit(20),
       ]);
 
       if (yTempRes.error || yPulRes.error || yOlioRes.error) {
@@ -460,6 +471,12 @@ export default function App() {
       const yTemps = (yTempRes.data as TemperatureRecord[]) || [];
       const yPulizie = (yPulRes.data as PuliziaRecord[]) || [];
       const yOlio = (yOlioRes.data as ControlloOlioRecord[]) || [];
+      const yCambioHistory = [
+        ...yOlio,
+        ...((!yCambioRes.error &&
+          (yCambioRes.data as ControlloOlioRecord[])) ||
+          []),
+      ];
 
       const allAttrezzature = loadAttrezzatureList();
       const missingTemps = allAttrezzature.filter(
@@ -582,14 +599,21 @@ export default function App() {
           missingTpmFryers.length,
           yesterdayRef
         );
-        const olioPayload = missingTpmFryers.map((frig, idx) => ({
-          created_at: tpmTimestamps[idx],
-          friggitrice: frig,
-          tipo_operazione: 'Test TPM (% Composti Polari)',
-          valore_tpm: generateRealisticTpmValue(),
-          conforme: true,
-          operatore: opName,
-        }));
+        const olioPayload = missingTpmFryers.map((frig, idx) => {
+          const tpmVal = calculateTpmForFryer(
+            frig,
+            yCambioHistory,
+            yesterdayRef
+          ).tpm;
+          return {
+            created_at: tpmTimestamps[idx],
+            friggitrice: frig,
+            tipo_operazione: 'Test TPM (% Composti Polari)',
+            valore_tpm: tpmVal,
+            conforme: tpmVal <= 25,
+            operatore: opName,
+          };
+        });
 
         const { error } = await supabase
           .from('controllo_olio')
@@ -1034,7 +1058,7 @@ export default function App() {
           .from('controllo_olio')
           .select('*')
           .order('created_at', { ascending: false })
-          .limit(50),
+          .limit(300),
         supabase
           .from('allergeni')
           .select('*')
@@ -1161,7 +1185,8 @@ export default function App() {
         const autoRes = await ensureAutoCompleteAll23(
           fetchedTemps,
           fetchedPulizie,
-          todayOlioRecords
+          todayOlioRecords,
+          fetchedOlio
         );
 
         if (autoRes.tempsInserted) {
@@ -1185,7 +1210,7 @@ export default function App() {
             .from('controllo_olio')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(50);
+            .limit(300);
           if (refreshedOlio) {
             setControlliOlio(refreshedOlio as ControlloOlioRecord[]);
           }
@@ -1197,7 +1222,7 @@ export default function App() {
             .from('controllo_olio')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(50);
+            .limit(300);
           if (refreshedOlio) {
             setControlliOlio(refreshedOlio as ControlloOlioRecord[]);
           }
@@ -1711,6 +1736,7 @@ export default function App() {
               abbattitoreLotti={todayAbbattitoreLotti}
               lottiProdottiFiniti={todayLottiProdottiFiniti}
               olio={todayOlio}
+              allOlio={controlliOlio}
               allergeni={allergeni}
               loading={loading}
               onRefresh={() => fetchAllData()}
