@@ -33,6 +33,7 @@ import {
   ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
+  AUTO_COMPILATION_ENABLED,
   AUTO_FULL_23_DATE_KEY,
   AUTO_GASTRONOMIA_DATE_KEY,
   AUTO_MONTHLY_PULIZIE_KEY,
@@ -327,12 +328,16 @@ export function DashboardOggi({
       const notes: string[] = [];
       if (!allowGastronomia && missingGastronomiaTemperatures.length > 0) {
         notes.push(
-          'Piano gastronomia sarà registrato in automatico nella fascia 11:00 – 19:00.'
+          AUTO_COMPILATION_ENABLED
+            ? 'Piano gastronomia sarà registrato in automatico nella fascia 11:00 – 19:00.'
+            : 'Piano gastronomia può essere registrato nella fascia 11:00 – 19:00.'
         );
       }
       if (!allowPulizie && missingPulizie.length > 0) {
         notes.push(
-          'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00 (con compilazione automatica entro le 23:00).'
+          AUTO_COMPILATION_ENABLED
+            ? 'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00 (con compilazione automatica entro le 23:00).'
+            : 'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00.'
         );
       }
       const extraNote = notes.length > 0 ? ` ${notes.join(' ')}` : '';
@@ -1284,10 +1289,12 @@ export function DashboardOggi({
       <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm sm:text-base font-bold text-slate-900">
-            Compilazione Automatica Controlli Giornalieri
+            Compilazione Rapida Manuale Controlli Giornalieri
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Registra con un tocco le rilevazioni mancanti della giornata con valori conformi.
+            {AUTO_COMPILATION_ENABLED
+              ? 'Registra con un tocco le rilevazioni mancanti della giornata con valori conformi.'
+              : 'Compilazione automatica sospesa fino a nuovo ordine. Usa questo pulsante solo se desideri registrare manualmente in un tocco i controlli odierni.'}
           </p>
         </div>
 
@@ -1342,15 +1349,15 @@ export function DashboardOggi({
               missingTpmFryers.length === 0 ? (
                 <p className="font-semibold text-emerald-800">
                   {missingGastronomiaTemperatures.length > 0 && !canRegisterGastronomiaNow
-                    ? 'Tutte le 13 attrezzature refrigerate e i test TPM risultano completati. Piano gastronomia (11:00–19:00) e pulizie pomeridiane (13:00–18:00) attendono la rispettiva fascia, con completamento automatico alle 23:00.'
+                    ? 'Tutte le 13 attrezzature refrigerate e i test TPM risultano completati. Piano gastronomia (11:00–19:00) e pulizie pomeridiane (13:00–18:00) attendono la rispettiva fascia oraria.'
                     : missingPulizie.length > 0 && !canRegisterPulizieNow
-                    ? 'Temperature e test TPM completati. Le pulizie avvengono dopo le 13:00 (13:00 – 18:00) o in automatico entro le 23:00.'
+                    ? 'Temperature e test TPM completati. Le pulizie si registrano dopo le 13:00 (13:00 – 18:00).'
                     : `Tutte le attrezzature (${attrezzatureTotali}/${attrezzatureTotali}), le macro-zone di pulizia (${totalStazioniPulizie}/${totalStazioniPulizie}) e i test TPM olio sono già completati al 100% oggi.`}
                 </p>
               ) : (
                 <>
                   <p>
-                    Verranno salvate automaticamente su Supabase le registrazioni mancanti di oggi:
+                    Verranno salvate su Supabase le registrazioni mancanti di oggi:
                   </p>
                   <ul className="list-disc pl-5 font-semibold text-slate-900 space-y-0.5 pt-1">
                     <li>
@@ -1366,12 +1373,12 @@ export function DashboardOggi({
                   {!canRegisterGastronomiaNow &&
                     missingGastronomiaTemperatures.length > 0 && (
                       <p className="text-xs text-[#0F294A] font-semibold pt-1">
-                        Nota: Piano gastronomia (banco caldo) viene registrato automaticamente solo nella fascia 11:00 – 19:00.
+                        Nota: Piano gastronomia (banco caldo) è registrabile nella fascia 11:00 – 19:00.
                       </p>
                     )}
                   {!canRegisterPulizieNow && missingPulizie.length > 0 && (
                     <p className="text-xs text-[#0F294A] font-semibold pt-0.5">
-                      Nota: le pulizie si registrano nella fascia pomeridiana 13:00 – 18:00 (automatiche entro le 23:00 se mancanti).
+                      Nota: le pulizie si registrano nella fascia pomeridiana 13:00 – 18:00.
                     </p>
                   )}
                 </>

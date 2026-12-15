@@ -23,6 +23,8 @@ export const SUPABASE_ANON_KEY =
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+export const AUTO_COMPILATION_ENABLED = false;
+
 export const OPERATOR_STORAGE_KEY = 'haccp_ultimo_operatore';
 export const ATTREZZATURE_STORAGE_KEY = 'haccp_attrezzature_custom_v2';
 export const AUTO_GASTRONOMIA_DATE_KEY = 'haccp_auto_gastronomia_date';

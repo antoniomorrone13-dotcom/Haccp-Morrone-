@@ -29,6 +29,7 @@ import {
   TemperatureRecord,
 } from './types/haccp';
 import {
+  AUTO_COMPILATION_ENABLED,
   AUTO_FULL_23_DATE_KEY,
   AUTO_GASTRONOMIA_DATE_KEY,
   AUTO_MONTHLY_PULIZIE_KEY,
@@ -1104,7 +1105,7 @@ export default function App() {
       if (tempRes.data) {
         setTodayTemperatures(fetchedTemps);
 
-        if (!tempRes.error) {
+        if (AUTO_COMPILATION_ENABLED && !tempRes.error) {
           const inserted = await ensureAutoBancoGastronomia(fetchedTemps);
           if (inserted) {
             const { data: refreshedTemps } = await supabase
@@ -1152,7 +1153,7 @@ export default function App() {
 
       let shouldRefreshPulizie = false;
 
-      if (!pulRes.error) {
+      if (AUTO_COMPILATION_ENABLED && !pulRes.error) {
         const [
           weeklyInserted,
           prevWeekInserted,
@@ -1174,7 +1175,12 @@ export default function App() {
         }
       }
 
-      if (!tempRes.error && !pulRes.error && !olioRes.error) {
+      if (
+        AUTO_COMPILATION_ENABLED &&
+        !tempRes.error &&
+        !pulRes.error &&
+        !olioRes.error
+      ) {
         const todayStartTime = new Date(start).getTime();
         const todayEndTime = new Date(end).getTime();
         const todayOlioRecords = fetchedOlio.filter((o) => {
@@ -1416,32 +1422,35 @@ export default function App() {
     if (activeEmployeeToken && employeeAuth.status !== 'valid') return;
     void fetchAllData();
 
-    // Check every 60s for Banco Gastronomia (11:00-19:00), 23:00 daily fallback, Sunday weekly & 20th monthly cleanings
-    const autoCheckInterval = window.setInterval(() => {
-      const now = new Date();
-      let weeklyPuliziePending = false;
-      let monthlyPuliziePending = false;
-      try {
-        weeklyPuliziePending =
-          isAfterWeeklyPulizieDeadline(now) &&
-          localStorage.getItem(AUTO_WEEKLY_PULIZIE_KEY) !==
-            getWeekBoundsISO(now).weekKey;
-        monthlyPuliziePending =
-          isAfterMonthlyPulizieDeadline(now) &&
-          localStorage.getItem(AUTO_MONTHLY_PULIZIE_KEY) !== getMonthKey(now);
-      } catch {
-        weeklyPuliziePending = isAfterWeeklyPulizieDeadline(now);
-        monthlyPuliziePending = isAfterMonthlyPulizieDeadline(now);
-      }
-      if (
-        weeklyPuliziePending ||
-        monthlyPuliziePending ||
-        isInBancoGastronomiaWindow(now) ||
-        isAfterPulizieAutoDeadline(now)
-      ) {
-        void fetchAllData();
-      }
-    }, 60_000);
+    // Check every 60s only when automatic compilation is enabled
+    const autoCheckInterval = AUTO_COMPILATION_ENABLED
+      ? window.setInterval(() => {
+          const now = new Date();
+          let weeklyPuliziePending = false;
+          let monthlyPuliziePending = false;
+          try {
+            weeklyPuliziePending =
+              isAfterWeeklyPulizieDeadline(now) &&
+              localStorage.getItem(AUTO_WEEKLY_PULIZIE_KEY) !==
+                getWeekBoundsISO(now).weekKey;
+            monthlyPuliziePending =
+              isAfterMonthlyPulizieDeadline(now) &&
+              localStorage.getItem(AUTO_MONTHLY_PULIZIE_KEY) !==
+                getMonthKey(now);
+          } catch {
+            weeklyPuliziePending = isAfterWeeklyPulizieDeadline(now);
+            monthlyPuliziePending = isAfterMonthlyPulizieDeadline(now);
+          }
+          if (
+            weeklyPuliziePending ||
+            monthlyPuliziePending ||
+            isInBancoGastronomiaWindow(now) ||
+            isAfterPulizieAutoDeadline(now)
+          ) {
+            void fetchAllData();
+          }
+        }, 60_000)
+      : null;
 
     // Realtime updates across tablets in the laboratory
     const channel = supabase
@@ -1489,7 +1498,9 @@ export default function App() {
       .subscribe();
 
     return () => {
-      window.clearInterval(autoCheckInterval);
+      if (autoCheckInterval !== null) {
+        window.clearInterval(autoCheckInterval);
+      }
       void supabase.removeChannel(channel);
     };
   }, [fetchAllData, uslToken, activeEmployeeToken, employeeAuth.status]);
