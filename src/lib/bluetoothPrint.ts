@@ -62,6 +62,7 @@ const PRINTER_SERVICE_UUIDS: string[] = [
 ];
 
 interface BluetoothCharacteristicLike {
+  uuid?: string;
   properties: {
     write: boolean;
     writeWithoutResponse: boolean;
@@ -71,6 +72,7 @@ interface BluetoothCharacteristicLike {
 }
 
 interface BluetoothPrimaryServiceLike {
+  uuid?: string;
   getCharacteristics: () => Promise<BluetoothCharacteristicLike[]>;
 }
 
@@ -129,9 +131,61 @@ const PRINTER_DEVICE_FILTERS: BluetoothScanFilter[] = [
   ...PRINTER_NAME_PREFIXES.map((prefix) => ({ namePrefix: prefix })),
 ];
 
+interface WritableChannel {
+  serviceUuid: string;
+  charUuid: string;
+  characteristic: BluetoothCharacteristicLike;
+  isKnownPrinterService: boolean;
+  prefersNoResponse: boolean;
+}
+
 let cachedDevice: BluetoothDeviceLike | null = null;
 let cachedCharacteristic: BluetoothCharacteristicLike | null = null;
+let cachedChannels: WritableChannel[] = [];
+let cachedChannelIndex = 0;
 const connectionListeners = new Set<() => void>();
+
+export function isLikelyTsplPrinter(name?: string | null): boolean {
+  if (!name) return false;
+  const lower = name.toLowerCase();
+  return (
+    lower.startsWith('pl') ||
+    lower.includes('label') ||
+    lower.includes('polono') ||
+    lower.includes('nelko') ||
+    lower.includes('hprt') ||
+    lower.includes('idprt') ||
+    lower.includes('tsc') ||
+    lower.includes('zebra')
+  );
+}
+
+export function getBluetoothChannelInfo(): {
+  index: number;
+  total: number;
+  label: string;
+} | null {
+  if (cachedChannels.length === 0) return null;
+  const current = cachedChannels[cachedChannelIndex];
+  const shortUuid = current?.charUuid?.slice(4, 8)?.toUpperCase() || 'GATT';
+  return {
+    index: cachedChannelIndex + 1,
+    total: cachedChannels.length,
+    label: shortUuid,
+  };
+}
+
+export function cycleBluetoothChannel(): {
+  index: number;
+  total: number;
+  label: string;
+} | null {
+  if (cachedChannels.length <= 1) return getBluetoothChannelInfo();
+  cachedChannelIndex = (cachedChannelIndex + 1) % cachedChannels.length;
+  cachedCharacteristic = cachedChannels[cachedChannelIndex].characteristic;
+  notifyListeners();
+  return getBluetoothChannelInfo();
+}
 
 function notifyListeners() {
   connectionListeners.forEach((cb) => cb());
@@ -250,28 +304,46 @@ export function saveTsplLabelSize(sizeId: string): void {
   }
 }
 
-async function discoverWritableCharacteristic(
+async function discoverWritableChannels(
   server: BluetoothGattServerLike
-): Promise<BluetoothCharacteristicLike | null> {
+): Promise<WritableChannel[]> {
   const services = await server.getPrimaryServices();
-  let writeWithRespFallback: BluetoothCharacteristicLike | null = null;
+  const knownLower = new Set(PRINTER_SERVICE_UUIDS.map((u) => u.toLowerCase()));
+  const channels: WritableChannel[] = [];
 
   for (const service of services) {
+    const serviceUuid = (service.uuid || '').toLowerCase();
+    const isKnown = knownLower.has(serviceUuid);
     try {
       const characteristics = await service.getCharacteristics();
       for (const ch of characteristics) {
-        if (ch.properties.writeWithoutResponse) {
-          return ch;
-        }
-        if (ch.properties.write && !writeWithRespFallback) {
-          writeWithRespFallback = ch;
+        if (ch.properties.writeWithoutResponse || ch.properties.write) {
+          channels.push({
+            serviceUuid,
+            charUuid: (ch.uuid || '').toLowerCase(),
+            characteristic: ch,
+            isKnownPrinterService: isKnown,
+            prefersNoResponse: Boolean(ch.properties.writeWithoutResponse),
+          });
         }
       }
     } catch {
       // Skip services whose characteristics are unreadable
     }
   }
-  return writeWithRespFallback;
+
+  // Prioritize known thermal printer services, then writeWithoutResponse
+  channels.sort((a, b) => {
+    if (a.isKnownPrinterService !== b.isKnownPrinterService) {
+      return a.isKnownPrinterService ? -1 : 1;
+    }
+    if (a.prefersNoResponse !== b.prefersNoResponse) {
+      return a.prefersNoResponse ? -1 : 1;
+    }
+    return 0;
+  });
+
+  return channels;
 }
 
 export async function connectBluetoothPrinter(
@@ -309,6 +381,8 @@ export async function connectBluetoothPrinter(
     );
     device.addEventListener('gattserverdisconnected', () => {
       cachedCharacteristic = null;
+      cachedChannels = [];
+      cachedChannelIndex = 0;
       notifyListeners();
     });
     cachedDevice = device;
@@ -322,8 +396,8 @@ export async function connectBluetoothPrinter(
     ? device.gatt
     : await device.gatt.connect();
 
-  const ch = await discoverWritableCharacteristic(server);
-  if (!ch) {
+  const channels = await discoverWritableChannels(server);
+  if (channels.length === 0) {
     try {
       server.disconnect();
     } catch {
@@ -331,13 +405,17 @@ export async function connectBluetoothPrinter(
     }
     cachedDevice = null;
     cachedCharacteristic = null;
+    cachedChannels = [];
+    cachedChannelIndex = 0;
     notifyListeners();
     throw new Error(
-      'Nessun canale di stampa compatibile trovato su questo dispositivo. Assicurati di selezionare una stampante termica BLE (ESC/POS).'
+      'Nessun canale di stampa compatibile trovato su questo dispositivo. Assicurati di selezionare una stampante termica BLE.'
     );
   }
 
-  cachedCharacteristic = ch;
+  cachedChannels = channels;
+  cachedChannelIndex = 0;
+  cachedCharacteristic = channels[0].characteristic;
   notifyListeners();
   return { name: device.name?.trim() || 'Stampante Bluetooth' };
 }
@@ -352,6 +430,8 @@ export function disconnectBluetoothPrinter(): void {
   }
   cachedDevice = null;
   cachedCharacteristic = null;
+  cachedChannels = [];
+  cachedChannelIndex = 0;
   notifyListeners();
 }
 
@@ -387,7 +467,7 @@ export async function printEscPosBluetooth(
     }
   };
 
-  let chunkSize = 100;
+  let chunkSize = 60;
   let offset = 0;
 
   while (offset < data.length) {
@@ -400,7 +480,7 @@ export async function printEscPosBluetooth(
         options.onProgress(Math.round((offset / data.length) * 100));
       }
       if (offset < data.length) {
-        await delay(25);
+        await delay(35);
       }
     } catch (err) {
       // Retry once with smaller 20-byte MTU-safe packets
@@ -1123,27 +1203,74 @@ export function buildGenericTextTspl(
   const lineH = font === '2' ? 22 : 15;
   const cols = Math.max(12, Math.floor(innerWidth / charW));
 
+  const headerY = 18;
+  const bodyStartY = headerY + lineH + 14;
+  const usableLines = wrapText(bodyText, cols);
+  const maxLinesPerPage = Math.max(
+    4,
+    Math.floor((heightDots - 16 - bodyStartY) / lineH)
+  );
+  const maxPages = 10;
+  const pageCount = Math.min(
+    maxPages,
+    Math.max(1, Math.ceil(usableLines.length / maxLinesPerPage))
+  );
+
+  const allCmds: string[] = [];
+  for (let p = 0; p < pageCount; p++) {
+    const startIdx = p * maxLinesPerPage;
+    const chunk = usableLines.slice(startIdx, startIdx + maxLinesPerPage);
+    allCmds.push(`SIZE ${labelSize.widthMm} mm,${labelSize.heightMm} mm`);
+    allCmds.push(`GAP ${labelSize.gapMm} mm,0 mm`);
+    allCmds.push('DENSITY 8');
+    allCmds.push('DIRECTION 1');
+    allCmds.push('REFERENCE 0,0');
+    allCmds.push('CLS');
+
+    let py = headerY;
+    const headerSuffix = pageCount > 1 ? ` (${p + 1}/${pageCount})` : '';
+    const headerTxt = escapeTsplText(
+      `${title.toUpperCase()}${headerSuffix}`.slice(0, cols)
+    );
+    allCmds.push(`TEXT ${margin},${py},"${font}",0,1,1,"${headerTxt}"`);
+    py += lineH + 4;
+    allCmds.push(`BAR ${margin},${py},${innerWidth},2`);
+    py += 10;
+
+    for (const line of chunk) {
+      allCmds.push(
+        `TEXT ${margin},${py},"${font}",0,1,1,"${escapeTsplText(line)}"`
+      );
+      py += lineH;
+    }
+
+    allCmds.push('PRINT 1,1');
+  }
+
+  return encodeAsciiBytes(`${allCmds.join('\r\n')}\r\n`);
+}
+
+export function buildTestLabelTspl(labelSize: TsplLabelSize): Uint8Array {
+  const dpm = 8;
+  const widthDots = Math.round(labelSize.widthMm * dpm);
+  const margin = 20;
+  const innerWidth = Math.max(80, widthDots - margin * 2);
+  const font = labelSize.widthMm >= 75 ? '3' : '2';
+  const lineH = font === '3' ? 30 : 22;
+
   const cmds: string[] = [
     `SIZE ${labelSize.widthMm} mm,${labelSize.heightMm} mm`,
     `GAP ${labelSize.gapMm} mm,0 mm`,
-    'DIRECTION 1,0',
+    'DENSITY 8',
+    'DIRECTION 1',
     'REFERENCE 0,0',
-    'SET TEAR ON',
     'CLS',
+    `TEXT ${margin},24,"${font}",0,1,1,"PANIFICIO MORRONE"`,
+    `BAR ${margin},${24 + lineH + 4},${innerWidth},2`,
+    `TEXT ${margin},${24 + lineH + 16},"2",0,1,1,"TEST STAMPANTE TSPL OK"`,
+    `TEXT ${margin},${24 + lineH + 44},"2",0,1,1,"FORMATO: ${labelSize.widthMm}x${labelSize.heightMm} mm"`,
+    `TEXT ${margin},${24 + lineH + 72},"1",0,1,1,"DATA: ${formatDateIT(new Date().toISOString())}"`,
+    'PRINT 1,1',
   ];
-
-  let y = 18;
-  cmds.push(`TEXT ${margin},${y},"${font}",0,1,1,"${escapeTsplText(title.toUpperCase())}"`);
-  y += lineH + 4;
-  cmds.push(`BAR ${margin},${y},${innerWidth},2`);
-  y += 10;
-
-  for (const line of wrapText(bodyText, cols)) {
-    if (y + lineH > heightDots - 16) break;
-    cmds.push(`TEXT ${margin},${y},"${font}",0,1,1,"${escapeTsplText(line)}"`);
-    y += lineH;
-  }
-
-  cmds.push('PRINT 1,1');
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }

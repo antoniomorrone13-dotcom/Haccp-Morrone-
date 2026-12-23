@@ -5,6 +5,7 @@ import {
   BluetoothProtocol,
   TsplLabelSize,
   buildGenericTextEscPos,
+  buildGenericTextTspl,
   getConnectedPrinterName,
   subscribeBluetoothState,
 } from '../lib/bluetoothPrint';
@@ -77,6 +78,18 @@ export function PrintPreviewModal({
       subtitle || 'Documento HACCP',
       text,
       paperWidth
+    );
+  };
+
+  const buildTsplPayload = (labelSize: TsplLabelSize): Uint8Array => {
+    if (onBuildTsplData) {
+      return onBuildTsplData(labelSize);
+    }
+    const text = previewContentRef.current?.innerText || '';
+    return buildGenericTextTspl(
+      subtitle || 'Documento HACCP',
+      text,
+      labelSize
     );
   };
 
@@ -178,7 +191,7 @@ export function PrintPreviewModal({
         defaultProtocol={defaultBluetoothProtocol}
         onClose={() => setBluetoothOpen(false)}
         onBuildEscPos={buildEscPosPayload}
-        onBuildTspl={onBuildTsplData}
+        onBuildTspl={buildTsplPayload}
         onFallbackPrint={handleNativePrint}
         onFallbackDownloadPdf={handleDownload}
         onDownloadThermalLabelPdf={onDownloadThermalLabelPdf}

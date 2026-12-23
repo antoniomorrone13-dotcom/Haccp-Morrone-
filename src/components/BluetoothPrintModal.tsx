@@ -18,10 +18,14 @@ import {
   BluetoothProtocol,
   TSPL_LABEL_PRESETS,
   TsplLabelSize,
+  buildTestLabelTspl,
+  cycleBluetoothChannel,
   disconnectBluetoothPrinter,
+  getBluetoothChannelInfo,
   getConnectedPrinterName,
   getWebBluetoothAvailability,
   isBluetoothPolicyBlockedError,
+  isLikelyTsplPrinter,
   loadBluetoothPaperWidth,
   loadBluetoothProtocol,
   loadTsplLabelSize,
@@ -69,6 +73,9 @@ export function BluetoothPrintModal({
   const [printerName, setPrinterName] = useState<string | null>(() =>
     getConnectedPrinterName()
   );
+  const [channelInfo, setChannelInfo] = useState(() =>
+    getBluetoothChannelInfo()
+  );
   const [availability, setAvailability] = useState<BluetoothAvailability>(() =>
     getWebBluetoothAvailability()
   );
@@ -85,10 +92,18 @@ export function BluetoothPrintModal({
     typeof window !== 'undefined' ? window.location.origin : '';
 
   useEffect(() => {
-    const sync = () => setPrinterName(getConnectedPrinterName());
+    const sync = () => {
+      const name = getConnectedPrinterName();
+      setPrinterName(name);
+      setChannelInfo(getBluetoothChannelInfo());
+      if (name && onBuildTspl && isLikelyTsplPrinter(name)) {
+        setProtocol('tspl');
+        saveBluetoothProtocol('tspl');
+      }
+    };
     sync();
     return subscribeBluetoothState(sync);
-  }, []);
+  }, [onBuildTspl]);
 
   useEffect(() => {
     if (!open) {
@@ -97,9 +112,11 @@ export function BluetoothPrintModal({
       setCopiedLink(false);
       setShowUrlFallback(false);
     } else {
-      setPrinterName(getConnectedPrinterName());
+      const name = getConnectedPrinterName();
+      setPrinterName(name);
+      setChannelInfo(getBluetoothChannelInfo());
       setAvailability(getWebBluetoothAvailability());
-      if (onBuildTspl && defaultProtocol === 'tspl') {
+      if (onBuildTspl && (defaultProtocol === 'tspl' || isLikelyTsplPrinter(name))) {
         setProtocol('tspl');
       } else {
         setProtocol(loadBluetoothProtocol(defaultProtocol));
@@ -137,28 +154,84 @@ export function BluetoothPrintModal({
     }
   };
 
+  const handlePrintTestLabel = async () => {
+    setPrinting(true);
+    setProgress(0);
+    setStatus(null);
+    try {
+      const payload = buildTestLabelTspl(labelSize);
+      const res = await printEscPosBluetooth(payload, {
+        onProgress: setProgress,
+      });
+      setPrinterName(res.printerName);
+      const chInfo = getBluetoothChannelInfo();
+      setChannelInfo(chInfo);
+      setStatus({
+        type: 'success',
+        text: `Etichetta di test TSPL inviata a "${res.printerName}"${chInfo ? ` (canale ${chInfo.index}/${chInfo.total} · ${chInfo.label})` : ''}.`,
+      });
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossibile inviare il test alla stampante.',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handleCycleChannel = () => {
+    const next = cycleBluetoothChannel();
+    setChannelInfo(next);
+    if (next) {
+      setStatus({
+        type: 'success',
+        text: `Canale dati impostato su ${next.index}/${next.total} (${next.label}). Prova ora "Stampa test".`,
+      });
+    }
+  };
+
   const handlePrint = async (forceNewDevice = false, showAllDevices = false) => {
     setPrinting(true);
     setProgress(0);
     setStatus(null);
 
     try {
-      const payload =
-        protocol === 'tspl' && onBuildTspl
-          ? onBuildTspl(labelSize)
-          : onBuildEscPos(paperWidth);
-      const res = await printEscPosBluetooth(payload, {
+      const sendingTsplInitially = protocol === 'tspl' && Boolean(onBuildTspl);
+      const initialPayload = sendingTsplInitially
+        ? onBuildTspl!(labelSize)
+        : onBuildEscPos(paperWidth);
+      const res = await printEscPosBluetooth(initialPayload, {
         forceNewDevice,
         showAllDevices,
         onProgress: setProgress,
       });
       setPrinterName(res.printerName);
+      const chInfo = getBluetoothChannelInfo();
+      setChannelInfo(chInfo);
+
+      const shouldAutoSwitchToTspl =
+        !sendingTsplInitially &&
+        Boolean(onBuildTspl) &&
+        isLikelyTsplPrinter(res.printerName);
+
+      if (shouldAutoSwitchToTspl) {
+        setProtocol('tspl');
+        saveBluetoothProtocol('tspl');
+        await printEscPosBluetooth(onBuildTspl!(labelSize), {
+          onProgress: setProgress,
+        });
+      }
+
+      const usedTspl = sendingTsplInitially || shouldAutoSwitchToTspl;
       setStatus({
         type: 'success',
-        text:
-          protocol === 'tspl'
-            ? `Etichetta TSPL inviata a "${res.printerName}" (${labelSize.label}).`
-            : `Stampa inviata correttamente a "${res.printerName}" (${paperWidth} mm).`,
+        text: usedTspl
+          ? `Dati TSPL inviati a "${res.printerName}" (${labelSize.label})${chInfo && chInfo.total > 1 ? ` · canale ${chInfo.index}/${chInfo.total}` : ''}.`
+          : `Stampa inviata correttamente a "${res.printerName}" (${paperWidth} mm).`,
       });
     } catch (err) {
       if (isBluetoothPolicyBlockedError(err)) {
@@ -440,15 +513,53 @@ export function BluetoothPrintModal({
                   )}
                 </button>
 
+                {printerName && showTsplToggle && protocol === 'escpos' && isLikelyTsplPrinter(printerName) && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                    <p>
+                      <strong>{printerName}</strong> è una stampante per etichette <strong>TSPL</strong>: seleziona <strong>Etichette PL80E</strong> in alto, perché ignora i comandi ESC/POS.
+                    </p>
+                  </div>
+                )}
+
                 {printerName ? (
-                  <button
-                    type="button"
-                    disabled={printing}
-                    onClick={() => void handlePrint(true, false)}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-                  >
-                    <span>Cambia stampante Bluetooth</span>
-                  </button>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      {protocol === 'tspl' && (
+                        <button
+                          type="button"
+                          disabled={printing}
+                          onClick={() => void handlePrintTestLabel()}
+                          className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-[#0F294A] hover:bg-blue-100 cursor-pointer disabled:opacity-50"
+                        >
+                          <Tag className="h-3.5 w-3.5" />
+                          <span>Stampa test</span>
+                        </button>
+                      )}
+                      {channelInfo && channelInfo.total > 1 && (
+                        <button
+                          type="button"
+                          disabled={printing}
+                          onClick={handleCycleChannel}
+                          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50 ${
+                            protocol !== 'tspl' ? 'col-span-2' : ''
+                          }`}
+                        >
+                          <span>
+                            Canale {channelInfo.index}/{channelInfo.total} ({channelInfo.label})
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={printing}
+                      onClick={() => void handlePrint(true, false)}
+                      className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <span>Cambia stampante Bluetooth</span>
+                    </button>
+                  </div>
                 ) : (
                   <>
                     <button

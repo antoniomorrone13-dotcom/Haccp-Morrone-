@@ -48,6 +48,7 @@ import {
 } from '../lib/pdfExport';
 import {
   buildDailyReportEscPos,
+  buildGenericTextTspl,
   buildMonthlyAslEscPos,
 } from '../lib/bluetoothPrint';
 import { BluetoothPrintModal } from './BluetoothPrintModal';
@@ -1316,6 +1317,29 @@ export function UslInspectionPortal({
                 paperWidth
               )
         }
+        onBuildTspl={(labelSize) => {
+          if (btModalTarget === 'monthly') {
+            const anomalies = monthlyTemp.filter((t) => !t.conforme).length;
+            const summary = [
+              `Periodo: ${MESI_IT[selectedMonth]} ${selectedYear}`,
+              `Controlli T: ${monthlyTemp.length} (Anomalie: ${anomalies})`,
+              `Pulizie eseguite: ${monthlyPulizie.length}`,
+              `Controlli olio: ${monthlyOlio.length}`,
+              'Nota: per dettaglio completo scarica il PDF ASL.',
+            ].join('\n');
+            return buildGenericTextTspl('RIEPILOGO MENSILE ASL', summary, labelSize);
+          }
+          const lines = [
+            `Data: ${formatDateIT(selectedDate)}`,
+            `Temperature rilevate: ${dailyTemp.length}`,
+            ...dailyTemp.map(
+              (t) => `${t.attrezzatura}: ${t.valore} C ${t.conforme ? 'OK' : 'NO'}`
+            ),
+            `Pulizie eseguite: ${dailyPulizie.length}`,
+            `Controlli olio: ${dailyOlio.length}`,
+          ].join('\n');
+          return buildGenericTextTspl('REPORT GIORNALIERO HACCP', lines, labelSize);
+        }}
         onFallbackPrint={() => window.print()}
         onFallbackDownloadPdf={() => {
           if (btModalTarget === 'monthly') {
