@@ -47,6 +47,13 @@ import {
   downloadMonthlyAslPdf,
   downloadShelfLifePdf,
 } from '../lib/pdfExport';
+import {
+  BluetoothPaperWidth,
+  buildDailyReportEscPos,
+  buildLibroAllergeniEscPos,
+  buildMonthlyAslEscPos,
+  buildShelfLifeEscPos,
+} from '../lib/bluetoothPrint';
 import { PrintableDailyReport } from './PrintableDailyReport';
 import { PrintPreviewModal } from './PrintPreviewModal';
 import { UslAccessManager } from './UslAccessManager';
@@ -435,6 +442,38 @@ export function AllergeniReportSection({
     } else {
       downloadLibroAllergeniPdf(allergeni);
     }
+  };
+
+  const handleBuildBluetoothData = (paperWidth: BluetoothPaperWidth) => {
+    if (activeTab === 'report_giornaliero') {
+      return buildDailyReportEscPos(
+        {
+          dateLabel: formatDateIT(selectedDate),
+          temperatures: dailyTemp,
+          pulizie: dailyPulizie,
+          olio: dailyOlio,
+          abbattitoreLotti: dailyAbbattitore,
+          lottiProdottiFiniti: dailyLottiPf,
+        },
+        paperWidth
+      );
+    }
+    if (activeTab === 'riepilogo_asl') {
+      return buildMonthlyAslEscPos(
+        {
+          monthLabel: MESI_IT[selectedMonth],
+          year: selectedYear,
+          temperatures: monthlyTemp,
+          pulizie: monthlyPulizie,
+          olio: monthlyOlio,
+        },
+        paperWidth
+      );
+    }
+    if (activeTab === 'shelf_life') {
+      return buildShelfLifeEscPos(loadShelfLifeItems(), ricette, paperWidth);
+    }
+    return buildLibroAllergeniEscPos(allergeni, paperWidth);
   };
 
   const previewSubtitle =
@@ -1159,6 +1198,7 @@ export function AllergeniReportSection({
         subtitle={previewSubtitle}
         onClose={() => setPreviewOpen(false)}
         onDownloadPdf={handleDownloadActivePdf}
+        onBuildBluetoothData={handleBuildBluetoothData}
       >
         {activeTab === 'report_giornaliero' ? (
           <PrintableDailyReport

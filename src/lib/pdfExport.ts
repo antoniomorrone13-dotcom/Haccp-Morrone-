@@ -837,6 +837,7 @@ export function downloadEtichettaProdottoPdf(params: {
   allergeni: string[];
   dataScadenza?: string | null;
   codiceLotto: string;
+  labelSize?: { widthMm: number; heightMm: number };
 }) {
   const {
     nomeProdotto,
@@ -844,7 +845,156 @@ export function downloadEtichettaProdottoPdf(params: {
     allergeni,
     dataScadenza,
     codiceLotto,
+    labelSize,
   } = params;
+
+  const allergenSynonyms: Record<string, string[]> = {
+    glutine: ['glutine', 'farina', 'grano', 'frumento', 'semola', 'orzo', 'segale', 'avena', 'farro', 'kamut', 'malto'],
+    crostacei: ['crostacei', 'gamberi', 'scampi', 'granchio', 'aragosta'],
+    uova: ['uova', 'uovo', 'albume', 'tuorlo'],
+    pesce: ['pesce', 'tonno', 'acciughe', 'alici', 'salmone', 'merluzzo'],
+    arachidi: ['arachidi', 'arachide'],
+    soia: ['soia', 'lecitina di soia'],
+    latte: ['latte', 'lattosio', 'mozzarella', 'burro', 'panna', 'formaggio', 'parmigiano', 'ricotta', 'mascarpone', 'yogurt', 'scamorza', 'provola', 'fior di latte', 'stracciatella'],
+    'frutta a guscio': ['frutta a guscio', 'mandorle', 'nocciole', 'noci', 'pistacchi', 'anacardi', 'pinoli'],
+    sedano: ['sedano'],
+    senape: ['senape'],
+    sesamo: ['sesamo', 'semi di sesamo'],
+    solfiti: ['solfiti', 'anidride solforosa', 'vino'],
+    lupini: ['lupini', 'lupino'],
+    molluschi: ['molluschi', 'cozze', 'vongole', 'calamari', 'polpo', 'seppie'],
+  };
+  const formattedIngredients = ingredienti
+    .map((ing) => {
+      const lower = ing.toLowerCase();
+      const hasAllergen = allergeni.some((alg) => {
+        const lowerAlg = alg.toLowerCase();
+        if (lower.includes(lowerAlg)) return true;
+        const synonyms = allergenSynonyms[lowerAlg];
+        return synonyms ? synonyms.some((kw) => lower.includes(kw)) : false;
+      });
+      return hasAllergen ? ing.toUpperCase() : ing;
+    })
+    .join(', ');
+
+  // Thermal label exact-size PDF (ideal for Labelnize / PL80E / shipping label printers)
+  if (labelSize) {
+    const w = labelSize.widthMm;
+    const h = labelSize.heightMm;
+    const isLandscape = w > h;
+    const doc = new jsPDF({
+      orientation: isLandscape ? 'landscape' : 'portrait',
+      unit: 'mm',
+      format: isLandscape ? [w, h] : [h, w],
+    });
+    // Ensure jsPDF page matches width x height regardless of internal orientation swap
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const scale = Math.min(pageW / 80, pageH / 50);
+    const pad = Math.max(2, Math.min(5, 3 * scale));
+    const innerW = pageW - pad * 2;
+    const isCompact = pageH <= 42;
+    let y = pad + (isCompact ? 2.5 : 3.5);
+
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(Math.max(5.5, Math.min(11, 7.5 * scale)));
+    doc.text('PANIFICIO MORRONE COSIMO', pageW / 2, y, { align: 'center' });
+
+    if (!isCompact) {
+      y += Math.max(2.6, 3.2 * scale);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(Math.max(4.5, Math.min(8, 5.5 * scale)));
+      doc.text('Via delle Sirene sn - 74020 Torricella (TA)', pageW / 2, y, {
+        align: 'center',
+      });
+      y += Math.max(2.3, 2.8 * scale);
+      doc.text('P.I. 03071610731 · C.F. MRRCSM77S02E882Q', pageW / 2, y, {
+        align: 'center',
+      });
+    }
+
+    y += Math.max(1.5, 2 * scale);
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.35);
+    doc.line(pad, y, pageW - pad, y);
+    y += Math.max(3, 4.2 * scale);
+
+    // Product title
+    doc.setFont('helvetica', 'bold');
+    const titleSize = Math.max(8, Math.min(18, 11.5 * scale));
+    doc.setFontSize(titleSize);
+    const titleLines = doc.splitTextToSize(nomeProdotto, innerW);
+    doc.text(titleLines.slice(0, 2), pad, y);
+    y += Math.min(titleLines.length, 2) * (titleSize * 0.42) + (isCompact ? 1.5 : 2.5);
+
+    // Reserve footer area
+    const footerH = isCompact ? 8.5 : Math.min(18, 12.5 * scale);
+    const bodyMaxY = pageH - pad - footerH;
+
+    // Ingredients
+    const ingSize = Math.max(5.2, Math.min(11, 7 * scale));
+    const ingLineH = ingSize * 0.44;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(ingSize);
+    if (y + ingLineH <= bodyMaxY) {
+      doc.text('INGREDIENTI:', pad, y);
+      y += ingLineH;
+    }
+    doc.setFont('helvetica', 'normal');
+    const ingLines = doc.splitTextToSize(formattedIngredients || '—', innerW);
+    const reserveAlg = allergeni.length > 0 ? ingLineH * 1.4 : 0;
+    for (const line of ingLines) {
+      if (y + ingLineH > bodyMaxY - reserveAlg) break;
+      doc.text(line, pad, y);
+      y += ingLineH;
+    }
+
+    // Allergens
+    if (allergeni.length > 0 && y + ingLineH <= bodyMaxY) {
+      y += 0.8;
+      doc.setFont('helvetica', 'bold');
+      const algLines = doc.splitTextToSize(
+        `ALLERGENI: ${allergeni.map((a) => a.toUpperCase()).join(', ')}`,
+        innerW
+      );
+      for (const line of algLines) {
+        if (y + ingLineH > bodyMaxY) break;
+        doc.text(line, pad, y);
+        y += ingLineH;
+      }
+    }
+
+    // Footer (Scadenza + Lotto)
+    const footerTop = pageH - pad - footerH;
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.35);
+    doc.line(pad, footerTop, pageW - pad, footerTop);
+
+    const lblSize = Math.max(4.6, Math.min(8, 5.4 * scale));
+    const valSize = Math.max(7, Math.min(14, 9.5 * scale));
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(lblSize);
+    doc.text('SCADENZA:', pad, footerTop + lblSize * 0.55 + 1);
+    doc.text('LOTTO', pageW - pad, footerTop + lblSize * 0.55 + 1, {
+      align: 'right',
+    });
+
+    doc.setFontSize(valSize);
+    doc.text(
+      dataScadenza ? formatDateStringIT(dataScadenza) : '—',
+      pad,
+      pageH - pad - 0.8
+    );
+    doc.text(codiceLotto, pageW - pad, pageH - pad - 0.8, {
+      align: 'right',
+    });
+
+    doc.save(
+      `Etichetta_${w}x${h}mm_${codiceLotto}_${nomeProdotto.replace(/\s+/g, '_')}.pdf`
+    );
+    return;
+  }
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -903,35 +1053,6 @@ export function downloadEtichettaProdottoPdf(params: {
   doc.setTextColor(...SLATE_TEXT);
   doc.text('INGREDIENTI:', labelLeft + 8, y);
   y += 5;
-
-  const allergenSynonyms: Record<string, string[]> = {
-    glutine: ['glutine', 'farina', 'grano', 'frumento', 'semola', 'orzo', 'segale', 'avena', 'farro', 'kamut', 'malto'],
-    crostacei: ['crostacei', 'gamberi', 'scampi', 'granchio', 'aragosta'],
-    uova: ['uova', 'uovo', 'albume', 'tuorlo'],
-    pesce: ['pesce', 'tonno', 'acciughe', 'alici', 'salmone', 'merluzzo'],
-    arachidi: ['arachidi', 'arachide'],
-    soia: ['soia', 'lecitina di soia'],
-    latte: ['latte', 'lattosio', 'mozzarella', 'burro', 'panna', 'formaggio', 'parmigiano', 'ricotta', 'mascarpone', 'yogurt', 'scamorza', 'provola', 'fior di latte', 'stracciatella'],
-    'frutta a guscio': ['frutta a guscio', 'mandorle', 'nocciole', 'noci', 'pistacchi', 'anacardi', 'pinoli'],
-    sedano: ['sedano'],
-    senape: ['senape'],
-    sesamo: ['sesamo', 'semi di sesamo'],
-    solfiti: ['solfiti', 'anidride solforosa', 'vino'],
-    lupini: ['lupini', 'lupino'],
-    molluschi: ['molluschi', 'cozze', 'vongole', 'calamari', 'polpo', 'seppie'],
-  };
-  const formattedIngredients = ingredienti
-    .map((ing) => {
-      const lower = ing.toLowerCase();
-      const hasAllergen = allergeni.some((alg) => {
-        const lowerAlg = alg.toLowerCase();
-        if (lower.includes(lowerAlg)) return true;
-        const synonyms = allergenSynonyms[lowerAlg];
-        return synonyms ? synonyms.some((kw) => lower.includes(kw)) : false;
-      });
-      return hasAllergen ? ing.toUpperCase() : ing;
-    })
-    .join(', ');
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);

@@ -64,6 +64,7 @@ import {
   supabase,
 } from '../lib/supabase';
 import { downloadDailyReportPdf } from '../lib/pdfExport';
+import { buildDailyReportEscPos } from '../lib/bluetoothPrint';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintableDailyReport } from './PrintableDailyReport';
 import { PrintPreviewModal } from './PrintPreviewModal';
@@ -1452,6 +1453,19 @@ export function DashboardOggi({
             lottiProdottiFiniti,
             allergeni,
           })
+        }
+        onBuildBluetoothData={(paperWidth) =>
+          buildDailyReportEscPos(
+            {
+              dateLabel: todayFormatted,
+              temperatures,
+              pulizie,
+              olio,
+              abbattitoreLotti,
+              lottiProdottiFiniti,
+            },
+            paperWidth
+          )
         }
       >
         <PrintableDailyReport

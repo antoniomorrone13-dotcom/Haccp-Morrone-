@@ -37,6 +37,7 @@ import {
   supabase,
 } from '../lib/supabase';
 import { downloadEtichettaProdottoPdf } from '../lib/pdfExport';
+import { buildEtichettaEscPos, buildEtichettaTspl } from '../lib/bluetoothPrint';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintPreviewModal } from './PrintPreviewModal';
 
@@ -1998,12 +1999,34 @@ export function LottiEtichetteSection({
             ? `Etichetta Prodotto — ${activeLabelPreview.codiceLotto}`
             : undefined
         }
+        defaultBluetoothProtocol="tspl"
         onClose={() => setLabelModalOpen(false)}
         onDownloadPdf={() => {
           if (activeLabelPreview) {
             downloadEtichettaProdottoPdf(activeLabelPreview);
           }
         }}
+        onDownloadThermalLabelPdf={(labelSize) => {
+          if (activeLabelPreview) {
+            downloadEtichettaProdottoPdf({
+              ...activeLabelPreview,
+              labelSize: {
+                widthMm: labelSize.widthMm,
+                heightMm: labelSize.heightMm,
+              },
+            });
+          }
+        }}
+        onBuildBluetoothData={(paperWidth) =>
+          activeLabelPreview
+            ? buildEtichettaEscPos(activeLabelPreview, paperWidth)
+            : new Uint8Array()
+        }
+        onBuildTsplData={(labelSize) =>
+          activeLabelPreview
+            ? buildEtichettaTspl(activeLabelPreview, labelSize)
+            : new Uint8Array()
+        }
       >
         {activeLabelPreview && (
           <div className="mx-auto max-w-lg rounded-2xl border-2 border-[#0F294A] bg-white p-6 sm:p-8 text-slate-900 space-y-5">

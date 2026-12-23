@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Bluetooth,
   BookOpen,
   CalendarClock,
   CalendarDays,
@@ -45,6 +46,11 @@ import {
   downloadLibroAllergeniPdf,
   downloadMonthlyAslPdf,
 } from '../lib/pdfExport';
+import {
+  buildDailyReportEscPos,
+  buildMonthlyAslEscPos,
+} from '../lib/bluetoothPrint';
+import { BluetoothPrintModal } from './BluetoothPrintModal';
 import { PrintableDailyReport } from './PrintableDailyReport';
 import { ShelfLifeTableView } from './ShelfLifeTableView';
 
@@ -156,6 +162,9 @@ export function UslInspectionPortal({
   const [allergeniSearch, setAllergeniSearch] = useState('');
   const [allergeniCat, setAllergeniCat] = useState<'Tutte' | CategoriaAllergeni>(
     'Tutte'
+  );
+  const [btModalTarget, setBtModalTarget] = useState<'daily' | 'monthly' | null>(
+    null
   );
 
   const verifyAccess = useCallback(async () => {
@@ -670,6 +679,14 @@ export function UslInspectionPortal({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setBtModalTarget('daily')}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-[#0F294A]/30 bg-blue-50 px-4 py-2 text-xs sm:text-sm font-bold text-[#0F294A] hover:bg-blue-100 cursor-pointer"
+                >
+                  <Bluetooth className="h-4 w-4" />
+                  <span>Bluetooth</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
                   className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
                 >
@@ -750,6 +767,14 @@ export function UslInspectionPortal({
                 >
                   <Download className="h-4 w-4" />
                   <span>Scarica PDF Mensile ASL</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBtModalTarget('monthly')}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-[#0F294A]/30 bg-blue-50 px-4 py-2 text-xs sm:text-sm font-bold text-[#0F294A] hover:bg-blue-100 cursor-pointer"
+                >
+                  <Bluetooth className="h-4 w-4" />
+                  <span>Bluetooth</span>
                 </button>
                 <button
                   type="button"
@@ -1258,6 +1283,67 @@ export function UslInspectionPortal({
           <ShelfLifeTableView ricette={ricette} readOnly />
         )}
       </main>
+
+      <BluetoothPrintModal
+        open={btModalTarget !== null}
+        documentLabel={
+          btModalTarget === 'monthly'
+            ? `Riepilogo Mensile ASL — ${MESI_IT[selectedMonth]} ${selectedYear}`
+            : `Report Giornaliero — ${formatDateIT(selectedDate)}`
+        }
+        onClose={() => setBtModalTarget(null)}
+        onBuildEscPos={(paperWidth) =>
+          btModalTarget === 'monthly'
+            ? buildMonthlyAslEscPos(
+                {
+                  monthLabel: MESI_IT[selectedMonth],
+                  year: selectedYear,
+                  temperatures: monthlyTemp,
+                  pulizie: monthlyPulizie,
+                  olio: monthlyOlio,
+                },
+                paperWidth
+              )
+            : buildDailyReportEscPos(
+                {
+                  dateLabel: formatDateIT(selectedDate),
+                  temperatures: dailyTemp,
+                  pulizie: dailyPulizie,
+                  olio: dailyOlio,
+                  abbattitoreLotti: dailyAbbattitore,
+                  lottiProdottiFiniti: dailyLottiPf,
+                },
+                paperWidth
+              )
+        }
+        onFallbackPrint={() => window.print()}
+        onFallbackDownloadPdf={() => {
+          if (btModalTarget === 'monthly') {
+            downloadMonthlyAslPdf({
+              monthLabel: MESI_IT[selectedMonth],
+              year: selectedYear,
+              fileSlug: `${selectedYear}-${String(selectedMonth + 1).padStart(
+                2,
+                '0'
+              )}`,
+              temperatures: monthlyTemp,
+              pulizie: monthlyPulizie,
+              olio: monthlyOlio,
+            });
+          } else {
+            downloadDailyReportPdf({
+              dateLabel: formatDateIT(selectedDate),
+              fileDateSlug: selectedDate,
+              temperatures: dailyTemp,
+              pulizie: dailyPulizie,
+              olio: dailyOlio,
+              abbattitoreLotti: dailyAbbattitore,
+              lottiProdottiFiniti: dailyLottiPf,
+              allergeni,
+            });
+          }
+        }}
+      />
     </div>
   );
 }
