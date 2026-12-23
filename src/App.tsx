@@ -1797,6 +1797,9 @@ export default function App() {
           {activeSection === 'abbattitore' && (
             <AbbattitoreLottiSection
               records={abbattitoreLotti}
+              ricette={ricetteProduzione}
+              lottiMateriePrime={lottiMateriePrime}
+              lottiProdottiFiniti={lottiProdottiFiniti}
               loading={loading}
               onRecordSaved={fetchAllData}
               onSupabaseError={handleSupabaseError}

@@ -185,6 +185,9 @@ export function LottiEtichetteSection({
   const [selectedRicettaId, setSelectedRicettaId] = useState<string>('');
   const [dataScadenzaInput, setDataScadenzaInput] = useState<string>('');
   const [lotOverrides, setLotOverrides] = useState<Record<string, string>>({});
+  const [manualLotInputs, setManualLotInputs] = useState<Record<string, string>>({});
+  const [manualLotFornitore, setManualLotFornitore] = useState<Record<string, string>>({});
+  const [saveManualToStock, setSaveManualToStock] = useState<Record<string, boolean>>({});
   const [operatoreProduzione, setOperatoreProduzione] = useState<string>(
     () => getSavedOperator() || 'Morrone Cosimo'
   );
@@ -710,20 +713,36 @@ export function LottiEtichetteSection({
     return selectedRicetta.ingredienti.map((ing) => {
       const matchingLots = findMatchingLots(ing);
       const overrideId = lotOverrides[ing];
-      const chosenLot =
-        (overrideId
-          ? lottiAttivi.find((l) => String(l.id) === overrideId)
-          : undefined) ||
-        matchingLots[0] ||
-        null;
+      const forceManual = overrideId === '__manual__';
+      const chosenLot = forceManual
+        ? null
+        : (overrideId
+            ? lottiAttivi.find((l) => String(l.id) === overrideId)
+            : undefined) ||
+          matchingLots[0] ||
+          null;
+      const manualCode = (manualLotInputs[ing] || '').trim();
+      const manualForn = (manualLotFornitore[ing] || '').trim();
+      const saveToStock = saveManualToStock[ing] ?? true;
 
       return {
         ingrediente: ing,
         matchingLots,
         chosenLot,
+        forceManual,
+        manualCode,
+        manualForn,
+        saveToStock,
       };
     });
-  }, [selectedRicetta, lottiAttivi, lotOverrides]);
+  }, [
+    selectedRicetta,
+    lottiAttivi,
+    lotOverrides,
+    manualLotInputs,
+    manualLotFornitore,
+    saveManualToStock,
+  ]);
 
   const nextCodiceLotto = useMemo(
     () =>
@@ -741,23 +760,81 @@ export function LottiEtichetteSection({
     const opName = operatoreProduzione.trim() || 'Morrone Cosimo';
     saveOperator(opName);
 
-    const ingredientiLottiPayload: IngredienteLottoAbbinato[] =
-      resolvedIngredientLots.map(({ ingrediente, chosenLot }) => ({
-        ingrediente,
-        lotto_fornitore: chosenLot?.lotto_fornitore || 'NON ASSEGNATO',
-        fornitore: chosenLot?.fornitore || null,
-        scadenza: chosenLot?.scadenza || null,
-        lotto_id: chosenLot?.id ?? null,
-      }));
-
     const codiceLotto = generateNextCodiceLotto(
       lottiProdottiFiniti.map((p) => p.codice_lotto),
       new Date()
     );
-    const dataScadenzaFinal = dataScadenzaInput.trim() || null;
+    const dataScadenzaFinal =
+      dataScadenzaInput.trim() ||
+      computeExpiryDateInputValue(selectedRicetta.giorni_scadenza, new Date()) ||
+      null;
 
     setSavingProduzione(true);
     try {
+      const insertedLotIds = new Map<string, string | number>();
+      const newStockLots = resolvedIngredientLots.filter(
+        ({ chosenLot, manualCode, saveToStock, ingrediente }) =>
+          !chosenLot &&
+          manualCode.length > 0 &&
+          saveToStock &&
+          !lottiAttivi.some(
+            (l) =>
+              normalizeIngredientKey(l.ingrediente) ===
+                normalizeIngredientKey(ingrediente) &&
+              l.lotto_fornitore.trim().toLowerCase() ===
+                manualCode.toLowerCase()
+          )
+      );
+
+      if (newStockLots.length > 0) {
+        const { data: insertedRows, error: stockErr } = await supabase
+          .from('lotti_materie_prime')
+          .insert(
+            newStockLots.map(({ ingrediente, manualCode, manualForn }) => ({
+              ingrediente,
+              fornitore: manualForn || null,
+              lotto_fornitore: manualCode,
+              scadenza: null,
+              foto_fattura_url: null,
+              attivo: true,
+            }))
+          )
+          .select('id, ingrediente, lotto_fornitore');
+
+        if (stockErr) {
+          onSupabaseError(stockErr);
+        } else if (Array.isArray(insertedRows)) {
+          insertedRows.forEach((row) => {
+            insertedLotIds.set(
+              `${normalizeIngredientKey(row.ingrediente)}::${String(row.lotto_fornitore).trim().toLowerCase()}`,
+              row.id
+            );
+          });
+        }
+      }
+
+      const ingredientiLottiPayload: IngredienteLottoAbbinato[] =
+        resolvedIngredientLots.map(
+          ({ ingrediente, chosenLot, manualCode, manualForn }) => {
+            if (!chosenLot && manualCode) {
+              const key = `${normalizeIngredientKey(ingrediente)}::${manualCode.toLowerCase()}`;
+              return {
+                ingrediente,
+                lotto_fornitore: manualCode,
+                fornitore: manualForn || null,
+                scadenza: null,
+                lotto_id: insertedLotIds.get(key) ?? null,
+              };
+            }
+            return {
+              ingrediente,
+              lotto_fornitore: chosenLot?.lotto_fornitore || 'NON ASSEGNATO',
+              fornitore: chosenLot?.fornitore || null,
+              scadenza: chosenLot?.scadenza || null,
+              lotto_id: chosenLot?.id ?? null,
+            };
+          }
+        );
       const { data, error } = await supabase
         .from('lotti_prodotti_finiti')
         .insert([
@@ -789,13 +866,26 @@ export function LottiEtichetteSection({
         ingredienti: selectedRicetta.ingredienti,
         allergeni: selectedRicetta.allergeni || [],
         dataProduzioneISO: savedRecord?.created_at || new Date().toISOString(),
-        dataScadenza: savedRecord?.data_scadenza ?? dataScadenzaFinal,
+        dataScadenza:
+          savedRecord?.data_scadenza ||
+          dataScadenzaFinal ||
+          computeExpiryDateInputValue(
+            selectedRicetta.giorni_scadenza,
+            savedRecord?.created_at
+              ? new Date(savedRecord.created_at)
+              : new Date()
+          ) ||
+          null,
         codiceLotto,
         ingredientiLotti: ingredientiLottiPayload,
       };
 
       setActiveLabelPreview(previewObj);
       setLabelModalOpen(true);
+      setManualLotInputs({});
+      setManualLotFornitore({});
+      setSaveManualToStock({});
+      setLotOverrides({});
       setProduzioneFeedback({
         type: 'success',
         text: `Lotto ${codiceLotto} (${selectedRicetta.nome_ricetta}) salvato e pronto per l'etichetta.`,
@@ -836,6 +926,31 @@ export function LottiEtichetteSection({
     await executeGeneraLottoEtichetta();
   };
 
+  const resolveRecordExpiry = (record: LottoProdottoFinitoRecord): string | null => {
+    if (record.data_scadenza) return record.data_scadenza;
+    const matchedRicetta =
+      (record.ricetta_id !== null && record.ricetta_id !== undefined
+        ? ricette.find((r) => String(r.id) === String(record.ricetta_id))
+        : undefined) ||
+      ricette.find(
+        (r) =>
+          r.nome_ricetta.trim().toLowerCase() ===
+          record.nome_prodotto.trim().toLowerCase()
+      );
+    if (
+      matchedRicetta?.giorni_scadenza &&
+      matchedRicetta.giorni_scadenza > 0
+    ) {
+      return (
+        computeExpiryDateInputValue(
+          matchedRicetta.giorni_scadenza,
+          record.created_at ? new Date(record.created_at) : new Date()
+        ) || null
+      );
+    }
+    return null;
+  };
+
   const openSavedProductionLabel = (record: LottoProdottoFinitoRecord) => {
     const ingredients = Array.isArray(record.ingredienti_lotti)
       ? record.ingredienti_lotti.map((i) => i.ingrediente)
@@ -845,7 +960,7 @@ export function LottiEtichetteSection({
       ingredienti: ingredients,
       allergeni: record.allergeni || [],
       dataProduzioneISO: record.created_at,
-      dataScadenza: record.data_scadenza || null,
+      dataScadenza: resolveRecordExpiry(record),
       codiceLotto: record.codice_lotto,
       ingredientiLotti: record.ingredienti_lotti || [],
     });
@@ -1713,6 +1828,9 @@ export function LottiEtichetteSection({
                         onChange={(e) => {
                           setSelectedRicettaId(e.target.value);
                           setLotOverrides({});
+                          setManualLotInputs({});
+                          setManualLotFornitore({});
+                          setSaveManualToStock({});
                         }}
                         className="w-full min-h-[54px] rounded-xl border border-slate-300 bg-white px-4 text-base font-bold text-slate-900 focus:border-[#0F294A] focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20"
                       >
@@ -1776,78 +1894,147 @@ export function LottiEtichetteSection({
                   {selectedRicetta && (
                     <div className="space-y-3">
                       <h4 className="text-sm font-bold text-slate-800">
-                        4. Abbinamento Automatico Lotti Materie Prime Attivi
+                        4. Lotti Ingredienti (abbinamento automatico o inserimento manuale)
                       </h4>
                       <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50">
                         {resolvedIngredientLots.map(
-                          ({ ingrediente, matchingLots, chosenLot }) => (
+                          ({
+                            ingrediente,
+                            matchingLots,
+                            chosenLot,
+                            forceManual,
+                            manualCode,
+                            manualForn,
+                            saveToStock,
+                          }) => (
                             <div
                               key={ingrediente}
-                              className="p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                              className="p-3.5 sm:p-4 space-y-2.5"
                             >
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <Tag className="h-4 w-4 text-[#0F294A] shrink-0" />
-                                  <span className="font-bold text-slate-900 text-sm sm:text-base">
-                                    {ingrediente}
-                                  </span>
-                                </div>
-                                {chosenLot ? (
-                                  <p className="text-xs text-emerald-800 font-semibold mt-1">
-                                    Lotto abbinato:{' '}
-                                    <span className="font-mono-tabular font-bold">
-                                      {chosenLot.lotto_fornitore}
+                              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <Tag className="h-4 w-4 text-[#0F294A] shrink-0" />
+                                    <span className="font-bold text-slate-900 text-sm sm:text-base">
+                                      {ingrediente}
                                     </span>
-                                    {chosenLot.fornitore
-                                      ? ` · ${chosenLot.fornitore}`
-                                      : ''}
-                                    {chosenLot.scadenza
-                                      ? ` · Scad. ${chosenLot.scadenza}`
-                                      : ''}
-                                  </p>
-                                ) : (
-                                  <p className="text-xs text-amber-700 font-semibold mt-1">
-                                    Nessun lotto attivo trovato per "{ingrediente}" in magazzino
-                                  </p>
-                                )}
-                              </div>
-
-                              {lottiAttivi.length > 0 && (
-                                <select
-                                  aria-label={`Lotto fornitore per ${ingrediente}`}
-                                  value={chosenLot ? String(chosenLot.id) : ''}
-                                  onChange={(e) =>
-                                    setLotOverrides((prev) => ({
-                                      ...prev,
-                                      [ingrediente]: e.target.value,
-                                    }))
-                                  }
-                                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm font-semibold text-slate-800 focus:border-[#0F294A] focus:outline-none"
-                                >
-                                  {!chosenLot && (
-                                    <option value="">
-                                      -- Seleziona lotto attivo --
-                                    </option>
+                                  </div>
+                                  {chosenLot ? (
+                                    <p className="text-xs text-emerald-800 font-semibold mt-1">
+                                      Lotto inserito automaticamente:{' '}
+                                      <span className="font-mono-tabular font-bold">
+                                        {chosenLot.lotto_fornitore}
+                                      </span>
+                                      {chosenLot.fornitore
+                                        ? ` · ${chosenLot.fornitore}`
+                                        : ''}
+                                      {chosenLot.scadenza
+                                        ? ` · Scad. ${chosenLot.scadenza}`
+                                        : ''}
+                                    </p>
+                                  ) : manualCode ? (
+                                    <p className="text-xs text-[#0F294A] font-semibold mt-1">
+                                      Lotto manuale:{' '}
+                                      <span className="font-mono-tabular font-bold">
+                                        {manualCode}
+                                      </span>
+                                      {manualForn ? ` · ${manualForn}` : ''}
+                                    </p>
+                                  ) : (
+                                    <p className="text-xs text-amber-700 font-semibold mt-1">
+                                      Nessun lotto attivo trovato: inseriscilo qui sotto
+                                    </p>
                                   )}
-                                  {matchingLots.length > 0 && (
-                                    <optgroup label="Corrispondenti">
-                                      {matchingLots.map((l) => (
+                                </div>
+
+                                {lottiAttivi.length > 0 && (
+                                  <select
+                                    aria-label={`Lotto fornitore per ${ingrediente}`}
+                                    value={
+                                      forceManual
+                                        ? '__manual__'
+                                        : chosenLot
+                                        ? String(chosenLot.id)
+                                        : '__manual__'
+                                    }
+                                    onChange={(e) =>
+                                      setLotOverrides((prev) => ({
+                                        ...prev,
+                                        [ingrediente]: e.target.value,
+                                      }))
+                                    }
+                                    className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm font-semibold text-slate-800 focus:border-[#0F294A] focus:outline-none"
+                                  >
+                                    <option value="__manual__">
+                                      + Inserisci lotto manualmente
+                                    </option>
+                                    {matchingLots.length > 0 && (
+                                      <optgroup label="Corrispondenti">
+                                        {matchingLots.map((l) => (
+                                          <option key={l.id} value={String(l.id)}>
+                                            {l.ingrediente} · {l.lotto_fornitore}
+                                            {l.fornitore ? ` (${l.fornitore})` : ''}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    <optgroup label="Tutti i lotti attivi">
+                                      {lottiAttivi.map((l) => (
                                         <option key={l.id} value={String(l.id)}>
                                           {l.ingrediente} · {l.lotto_fornitore}
                                           {l.fornitore ? ` (${l.fornitore})` : ''}
                                         </option>
                                       ))}
                                     </optgroup>
-                                  )}
-                                  <optgroup label="Tutti i lotti attivi">
-                                    {lottiAttivi.map((l) => (
-                                      <option key={l.id} value={String(l.id)}>
-                                        {l.ingrediente} · {l.lotto_fornitore}
-                                        {l.fornitore ? ` (${l.fornitore})` : ''}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                </select>
+                                  </select>
+                                )}
+                              </div>
+
+                              {!chosenLot && (
+                                <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <input
+                                      type="text"
+                                      value={manualLotInputs[ingrediente] || ''}
+                                      onChange={(e) =>
+                                        setManualLotInputs((prev) => ({
+                                          ...prev,
+                                          [ingrediente]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`Codice lotto per ${ingrediente}`}
+                                      className="w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-sm font-semibold text-slate-900 focus:border-[#0F294A] focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={manualLotFornitore[ingrediente] || ''}
+                                      onChange={(e) =>
+                                        setManualLotFornitore((prev) => ({
+                                          ...prev,
+                                          [ingrediente]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Fornitore (opzionale)"
+                                      className="w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#0F294A] focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20"
+                                    />
+                                  </div>
+                                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={saveToStock}
+                                      onChange={(e) =>
+                                        setSaveManualToStock((prev) => ({
+                                          ...prev,
+                                          [ingrediente]: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-4 w-4 rounded border-slate-300 text-[#0F294A] focus:ring-[#0F294A]"
+                                    />
+                                    <span>
+                                      Salva in archivio lotti attivi (verrà inserito automaticamente la prossima volta)
+                                    </span>
+                                  </label>
+                                </div>
                               )}
                             </div>
                           )
@@ -1940,11 +2127,14 @@ export function LottiEtichetteSection({
                           <span className="font-mono-tabular text-xs text-slate-500">
                             Prod. {formatDateIT(prod.created_at)}
                           </span>
-                          {prod.data_scadenza && (
-                            <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono-tabular text-xs font-bold text-amber-900">
-                              Scad. {formatDateStringIT(prod.data_scadenza)}
-                            </span>
-                          )}
+                          {(() => {
+                            const effectiveExpiry = resolveRecordExpiry(prod);
+                            return effectiveExpiry ? (
+                              <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono-tabular text-xs font-bold text-amber-900">
+                                Scad. {formatDateStringIT(effectiveExpiry)}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                         <p className="text-xs text-slate-600">
                           {Array.isArray(prod.ingredienti_lotti) &&
