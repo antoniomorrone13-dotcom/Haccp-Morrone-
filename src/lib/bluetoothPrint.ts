@@ -32,6 +32,13 @@ export interface TsplLabelSize {
   widthMm: number;
   heightMm: number;
   gapMm: number;
+  density?: number;
+  copies?: number;
+}
+
+export interface TsplPrintOptions {
+  density: number; // 1..15
+  copies: number; // 1..20
 }
 
 export const TSPL_LABEL_PRESETS: TsplLabelSize[] = [
@@ -45,6 +52,8 @@ export const TSPL_LABEL_PRESETS: TsplLabelSize[] = [
 const PAPER_WIDTH_STORAGE_KEY = 'haccp_bt_paper_width';
 const PROTOCOL_STORAGE_KEY = 'haccp_bt_protocol';
 const LABEL_SIZE_STORAGE_KEY = 'haccp_bt_tspl_label_size';
+const CUSTOM_LABEL_SIZE_STORAGE_KEY = 'haccp_bt_tspl_custom_size';
+const TSPL_OPTIONS_STORAGE_KEY = 'haccp_bt_tspl_options';
 
 // Common BLE GATT Service UUIDs used by ESC/POS & TSPL thermal printers (58/80mm, PL80E/Labelnize)
 const PRINTER_SERVICE_UUIDS: string[] = [
@@ -285,9 +294,64 @@ export function saveBluetoothProtocol(protocol: BluetoothProtocol): void {
   }
 }
 
+function clampNum(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function makeCustomTsplLabelSize(
+  widthMm: number,
+  heightMm: number,
+  gapMm: number
+): TsplLabelSize {
+  const w = clampNum(widthMm, 20, 120, 80);
+  const h = clampNum(heightMm, 15, 250, 50);
+  const g = clampNum(gapMm, 0, 10, 2);
+  return {
+    id: 'custom',
+    label: `${w}×${h} mm`,
+    widthMm: w,
+    heightMm: h,
+    gapMm: g,
+  };
+}
+
+export function loadCustomTsplLabelSize(): TsplLabelSize {
+  try {
+    const raw = localStorage.getItem(CUSTOM_LABEL_SIZE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TsplLabelSize>;
+      return makeCustomTsplLabelSize(
+        Number(parsed.widthMm ?? 80),
+        Number(parsed.heightMm ?? 50),
+        Number(parsed.gapMm ?? 2)
+      );
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return makeCustomTsplLabelSize(80, 50, 2);
+}
+
+export function saveCustomTsplLabelSize(size: TsplLabelSize): void {
+  try {
+    localStorage.setItem(
+      CUSTOM_LABEL_SIZE_STORAGE_KEY,
+      JSON.stringify({
+        widthMm: size.widthMm,
+        heightMm: size.heightMm,
+        gapMm: size.gapMm,
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadTsplLabelSize(): TsplLabelSize {
   try {
     const raw = localStorage.getItem(LABEL_SIZE_STORAGE_KEY);
+    if (raw === 'custom') return loadCustomTsplLabelSize();
     const found = TSPL_LABEL_PRESETS.find((p) => p.id === raw);
     if (found) return found;
   } catch {
@@ -299,6 +363,36 @@ export function loadTsplLabelSize(): TsplLabelSize {
 export function saveTsplLabelSize(sizeId: string): void {
   try {
     localStorage.setItem(LABEL_SIZE_STORAGE_KEY, sizeId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadTsplPrintOptions(): TsplPrintOptions {
+  try {
+    const raw = localStorage.getItem(TSPL_OPTIONS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TsplPrintOptions>;
+      return {
+        density: clampNum(Number(parsed.density ?? 8), 1, 15, 8),
+        copies: clampNum(Number(parsed.copies ?? 1), 1, 20, 1),
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { density: 8, copies: 1 };
+}
+
+export function saveTsplPrintOptions(options: TsplPrintOptions): void {
+  try {
+    localStorage.setItem(
+      TSPL_OPTIONS_STORAGE_KEY,
+      JSON.stringify({
+        density: clampNum(options.density, 1, 15, 8),
+        copies: clampNum(options.copies, 1, 20, 1),
+      })
+    );
   } catch {
     // Ignore storage errors
   }
@@ -1070,11 +1164,13 @@ export function buildEtichettaTspl(
   const innerWidth = widthDots - margin * 2;
   const cmds: string[] = [];
 
+  const density = clampNum(labelSize.density ?? 8, 1, 15, 8);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
   cmds.push(`SIZE ${labelSize.widthMm} mm,${labelSize.heightMm} mm`);
   cmds.push(`GAP ${labelSize.gapMm} mm,0 mm`);
-  cmds.push('DIRECTION 1,0');
+  cmds.push(`DENSITY ${density}`);
+  cmds.push('DIRECTION 1');
   cmds.push('REFERENCE 0,0');
-  cmds.push('SET TEAR ON');
   cmds.push('CLS');
 
   let y = isCompact ? 14 : 20;
@@ -1184,7 +1280,8 @@ export function buildEtichettaTspl(
     `TEXT ${Math.max(margin, widthDots - margin - lottoText.length * valCharW)},${valY},"${valFont}",0,1,1,"${lottoText}"`
   );
 
-  cmds.push('PRINT 1,1');
+  const labelCopies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+  cmds.push(`PRINT ${labelCopies},1`);
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }
 
@@ -1216,13 +1313,16 @@ export function buildGenericTextTspl(
     Math.max(1, Math.ceil(usableLines.length / maxLinesPerPage))
   );
 
+  const density = clampNum(labelSize.density ?? 8, 1, 15, 8);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+
   const allCmds: string[] = [];
   for (let p = 0; p < pageCount; p++) {
     const startIdx = p * maxLinesPerPage;
     const chunk = usableLines.slice(startIdx, startIdx + maxLinesPerPage);
     allCmds.push(`SIZE ${labelSize.widthMm} mm,${labelSize.heightMm} mm`);
     allCmds.push(`GAP ${labelSize.gapMm} mm,0 mm`);
-    allCmds.push('DENSITY 8');
+    allCmds.push(`DENSITY ${density}`);
     allCmds.push('DIRECTION 1');
     allCmds.push('REFERENCE 0,0');
     allCmds.push('CLS');
@@ -1244,7 +1344,7 @@ export function buildGenericTextTspl(
       py += lineH;
     }
 
-    allCmds.push('PRINT 1,1');
+    allCmds.push(`PRINT ${copies},1`);
   }
 
   return encodeAsciiBytes(`${allCmds.join('\r\n')}\r\n`);
@@ -1257,11 +1357,13 @@ export function buildTestLabelTspl(labelSize: TsplLabelSize): Uint8Array {
   const innerWidth = Math.max(80, widthDots - margin * 2);
   const font = labelSize.widthMm >= 75 ? '3' : '2';
   const lineH = font === '3' ? 30 : 22;
+  const density = clampNum(labelSize.density ?? 8, 1, 15, 8);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
 
   const cmds: string[] = [
     `SIZE ${labelSize.widthMm} mm,${labelSize.heightMm} mm`,
     `GAP ${labelSize.gapMm} mm,0 mm`,
-    'DENSITY 8',
+    `DENSITY ${density}`,
     'DIRECTION 1',
     'REFERENCE 0,0',
     'CLS',
@@ -1270,7 +1372,7 @@ export function buildTestLabelTspl(labelSize: TsplLabelSize): Uint8Array {
     `TEXT ${margin},${24 + lineH + 16},"2",0,1,1,"TEST STAMPANTE TSPL OK"`,
     `TEXT ${margin},${24 + lineH + 44},"2",0,1,1,"FORMATO: ${labelSize.widthMm}x${labelSize.heightMm} mm"`,
     `TEXT ${margin},${24 + lineH + 72},"1",0,1,1,"DATA: ${formatDateIT(new Date().toISOString())}"`,
-    'PRINT 1,1',
+    `PRINT ${copies},1`,
   ];
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }

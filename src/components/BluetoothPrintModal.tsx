@@ -18,6 +18,7 @@ import {
   BluetoothProtocol,
   TSPL_LABEL_PRESETS,
   TsplLabelSize,
+  TsplPrintOptions,
   buildTestLabelTspl,
   cycleBluetoothChannel,
   disconnectBluetoothPrinter,
@@ -28,11 +29,16 @@ import {
   isLikelyTsplPrinter,
   loadBluetoothPaperWidth,
   loadBluetoothProtocol,
+  loadCustomTsplLabelSize,
   loadTsplLabelSize,
+  loadTsplPrintOptions,
+  makeCustomTsplLabelSize,
   printEscPosBluetooth,
   saveBluetoothPaperWidth,
   saveBluetoothProtocol,
+  saveCustomTsplLabelSize,
   saveTsplLabelSize,
+  saveTsplPrintOptions,
   subscribeBluetoothState,
 } from '../lib/bluetoothPrint';
 
@@ -69,6 +75,21 @@ export function BluetoothPrintModal({
   );
   const [labelSize, setLabelSize] = useState<TsplLabelSize>(() =>
     loadTsplLabelSize()
+  );
+  const [customDraft, setCustomDraft] = useState<{
+    width: string;
+    height: string;
+    gap: string;
+  }>(() => {
+    const c = loadCustomTsplLabelSize();
+    return {
+      width: String(c.widthMm),
+      height: String(c.heightMm),
+      gap: String(c.gapMm),
+    };
+  });
+  const [tsplOptions, setTsplOptions] = useState<TsplPrintOptions>(() =>
+    loadTsplPrintOptions()
   );
   const [printerName, setPrinterName] = useState<string | null>(() =>
     getConnectedPrinterName()
@@ -137,9 +158,83 @@ export function BluetoothPrintModal({
     saveBluetoothPaperWidth(next);
   };
 
+  const getEffectiveLabelSize = (): TsplLabelSize => {
+    const base =
+      labelSize.id === 'custom'
+        ? makeCustomTsplLabelSize(
+            Number(customDraft.width),
+            Number(customDraft.height),
+            Number(customDraft.gap)
+          )
+        : labelSize;
+    return {
+      ...base,
+      density: tsplOptions.density,
+      copies: tsplOptions.copies,
+    };
+  };
+
   const handleLabelSizeChange = (next: TsplLabelSize) => {
     setLabelSize(next);
     saveTsplLabelSize(next.id);
+  };
+
+  const handleSelectCustomSize = () => {
+    const custom = makeCustomTsplLabelSize(
+      Number(customDraft.width),
+      Number(customDraft.height),
+      Number(customDraft.gap)
+    );
+    setLabelSize(custom);
+    saveCustomTsplLabelSize(custom);
+    saveTsplLabelSize('custom');
+  };
+
+  const updateCustomDraft = (
+    field: 'width' | 'height' | 'gap',
+    value: string
+  ) => {
+    const cleaned = value.replace(/[^0-9]/g, '').slice(0, 3);
+    const nextDraft = { ...customDraft, [field]: cleaned };
+    setCustomDraft(nextDraft);
+    const parsedW = Number(nextDraft.width);
+    const parsedH = Number(nextDraft.height);
+    const parsedG = Number(nextDraft.gap);
+    if (parsedW >= 20 && parsedH >= 15) {
+      const updated = makeCustomTsplLabelSize(
+        parsedW,
+        parsedH,
+        nextDraft.gap === '' ? 2 : parsedG
+      );
+      setLabelSize(updated);
+      saveCustomTsplLabelSize(updated);
+      saveTsplLabelSize('custom');
+    }
+  };
+
+  const commitCustomDraft = () => {
+    const committed = makeCustomTsplLabelSize(
+      Number(customDraft.width),
+      Number(customDraft.height),
+      Number(customDraft.gap)
+    );
+    setCustomDraft({
+      width: String(committed.widthMm),
+      height: String(committed.heightMm),
+      gap: String(committed.gapMm),
+    });
+    setLabelSize(committed);
+    saveCustomTsplLabelSize(committed);
+    saveTsplLabelSize('custom');
+  };
+
+  const updateTsplOptions = (patch: Partial<TsplPrintOptions>) => {
+    const next: TsplPrintOptions = {
+      density: Math.max(1, Math.min(15, patch.density ?? tsplOptions.density)),
+      copies: Math.max(1, Math.min(20, patch.copies ?? tsplOptions.copies)),
+    };
+    setTsplOptions(next);
+    saveTsplPrintOptions(next);
   };
 
   const handleCopyDirectLink = async () => {
@@ -159,7 +254,8 @@ export function BluetoothPrintModal({
     setProgress(0);
     setStatus(null);
     try {
-      const payload = buildTestLabelTspl(labelSize);
+      const effSize = getEffectiveLabelSize();
+      const payload = buildTestLabelTspl(effSize);
       const res = await printEscPosBluetooth(payload, {
         onProgress: setProgress,
       });
@@ -168,7 +264,7 @@ export function BluetoothPrintModal({
       setChannelInfo(chInfo);
       setStatus({
         type: 'success',
-        text: `Etichetta di test TSPL inviata a "${res.printerName}"${chInfo ? ` (canale ${chInfo.index}/${chInfo.total} · ${chInfo.label})` : ''}.`,
+        text: `Etichetta di test TSPL inviata a "${res.printerName}" (${effSize.label})${chInfo ? ` · canale ${chInfo.index}/${chInfo.total} (${chInfo.label})` : ''}.`,
       });
     } catch (err) {
       setStatus({
@@ -200,9 +296,10 @@ export function BluetoothPrintModal({
     setStatus(null);
 
     try {
+      const effSize = getEffectiveLabelSize();
       const sendingTsplInitially = protocol === 'tspl' && Boolean(onBuildTspl);
       const initialPayload = sendingTsplInitially
-        ? onBuildTspl!(labelSize)
+        ? onBuildTspl!(effSize)
         : onBuildEscPos(paperWidth);
       const res = await printEscPosBluetooth(initialPayload, {
         forceNewDevice,
@@ -221,7 +318,7 @@ export function BluetoothPrintModal({
       if (shouldAutoSwitchToTspl) {
         setProtocol('tspl');
         saveBluetoothProtocol('tspl');
-        await printEscPosBluetooth(onBuildTspl!(labelSize), {
+        await printEscPosBluetooth(onBuildTspl!(effSize), {
           onProgress: setProgress,
         });
       }
@@ -230,7 +327,7 @@ export function BluetoothPrintModal({
       setStatus({
         type: 'success',
         text: usedTspl
-          ? `Dati TSPL inviati a "${res.printerName}" (${labelSize.label})${chInfo && chInfo.total > 1 ? ` · canale ${chInfo.index}/${chInfo.total}` : ''}.`
+          ? `Dati TSPL inviati a "${res.printerName}" (${effSize.label}, ${effSize.copies ?? 1} ${effSize.copies === 1 ? 'copia' : 'copie'})${chInfo && chInfo.total > 1 ? ` · canale ${chInfo.index}/${chInfo.total}` : ''}.`
           : `Stampa inviata correttamente a "${res.printerName}" (${paperWidth} mm).`,
       });
     } catch (err) {
@@ -359,29 +456,176 @@ export function BluetoothPrintModal({
 
           {/* Format selector (TSPL label size OR ESC/POS roll width) */}
           {protocol === 'tspl' && showTsplToggle ? (
-            <div className="space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Formato etichetta (PL80E / Labelnize)
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {TSPL_LABEL_PRESETS.map((preset) => {
-                  const active = labelSize.id === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      disabled={printing}
-                      onClick={() => handleLabelSizeChange(preset)}
-                      className={`min-h-[42px] rounded-xl px-2 py-2 text-xs font-bold border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#0F294A] border-[#0F294A] text-white shadow-sm'
-                          : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
-                      }`}
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Formato etichetta (PL80E / Labelnize)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {TSPL_LABEL_PRESETS.map((preset) => {
+                    const active = labelSize.id === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={printing}
+                        onClick={() => handleLabelSizeChange(preset)}
+                        className={`min-h-[42px] rounded-xl px-2 py-2 text-xs font-bold border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#0F294A] border-[#0F294A] text-white shadow-sm'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset.widthMm}×{preset.heightMm}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={printing}
+                    onClick={handleSelectCustomSize}
+                    className={`min-h-[42px] rounded-xl px-2 py-2 text-xs font-bold border transition-all cursor-pointer ${
+                      labelSize.id === 'custom'
+                        ? 'bg-[#0F294A] border-[#0F294A] text-white shadow-sm'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    Personalizzato
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom dimensions inputs */}
+              {labelSize.id === 'custom' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="bt-custom-width"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
                     >
-                      {preset.widthMm}×{preset.heightMm}
+                      Largh. (mm)
+                    </label>
+                    <input
+                      id="bt-custom-width"
+                      type="text"
+                      inputMode="numeric"
+                      value={customDraft.width}
+                      onChange={(e) => updateCustomDraft('width', e.target.value)}
+                      onBlur={commitCustomDraft}
+                      disabled={printing}
+                      className="w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold text-slate-900 text-center"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="bt-custom-height"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+                    >
+                      Altezza (mm)
+                    </label>
+                    <input
+                      id="bt-custom-height"
+                      type="text"
+                      inputMode="numeric"
+                      value={customDraft.height}
+                      onChange={(e) => updateCustomDraft('height', e.target.value)}
+                      onBlur={commitCustomDraft}
+                      disabled={printing}
+                      className="w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold text-slate-900 text-center"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="bt-custom-gap"
+                      className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+                    >
+                      Gap (mm)
+                    </label>
+                    <input
+                      id="bt-custom-gap"
+                      type="text"
+                      inputMode="numeric"
+                      value={customDraft.gap}
+                      onChange={(e) => updateCustomDraft('gap', e.target.value)}
+                      onBlur={commitCustomDraft}
+                      disabled={printing}
+                      className="w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-bold text-slate-900 text-center"
+                    />
+                  </div>
+                  <p className="col-span-3 text-[10px] text-slate-500 text-center">
+                    Largh. 20–120 mm · Altezza 15–250 mm · Gap 0–10 mm
+                  </p>
+                </div>
+              )}
+
+              {/* Copies & Print Density */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Copie
+                  </span>
+                  <div className="flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      disabled={printing || tsplOptions.copies <= 1}
+                      onClick={() =>
+                        updateTsplOptions({ copies: tsplOptions.copies - 1 })
+                      }
+                      aria-label="Diminuisci copie"
+                      className="h-9 w-9 rounded-lg border border-slate-300 bg-white text-base font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    >
+                      −
                     </button>
-                  );
-                })}
+                    <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                      {tsplOptions.copies}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={printing || tsplOptions.copies >= 20}
+                      onClick={() =>
+                        updateTsplOptions({ copies: tsplOptions.copies + 1 })
+                      }
+                      aria-label="Aumenta copie"
+                      className="h-9 w-9 rounded-lg border border-slate-300 bg-white text-base font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Densità stampa
+                  </span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { label: 'Chiara', value: 5 },
+                        { label: 'Media', value: 8 },
+                        { label: 'Scura', value: 12 },
+                      ] as const
+                    ).map((opt) => {
+                      const active = tsplOptions.density === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={printing}
+                          onClick={() =>
+                            updateTsplOptions({ density: opt.value })
+                          }
+                          className={`h-9 rounded-lg text-[10px] font-bold border cursor-pointer transition-all ${
+                            active
+                              ? 'bg-[#0F294A] border-[#0F294A] text-white'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           ) : (
@@ -427,22 +671,26 @@ export function BluetoothPrintModal({
               <div className="flex items-start gap-2">
                 <Tag className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
                 <p className="text-xs text-emerald-950 leading-relaxed">
-                  <strong>Consigliato per PL80E:</strong> scarica il PDF nel formato esatto <strong>{labelSize.label}</strong> e aprilo nell&apos;app <strong>Labelnize</strong> (o stampalo via USB).
+                  <strong>PDF per Labelnize:</strong> scarica nel formato esatto{' '}
+                  <strong>{getEffectiveLabelSize().label}</strong>.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  onDownloadThermalLabelPdf(labelSize);
+                  const eff = getEffectiveLabelSize();
+                  onDownloadThermalLabelPdf(eff);
                   setStatus({
                     type: 'success',
-                    text: `PDF etichetta ${labelSize.label} scaricato. Aprilo con l'app Labelnize per stampare sulla PL80E.`,
+                    text: `PDF etichetta ${eff.label} scaricato. Aprilo con l'app Labelnize per stampare sulla PL80E.`,
                   });
                 }}
                 className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 active:scale-[0.99] cursor-pointer"
               >
                 <Download className="h-4 w-4" />
-                <span>Scarica PDF per Labelnize ({labelSize.label})</span>
+                <span>
+                  Scarica PDF Labelnize ({getEffectiveLabelSize().label})
+                </span>
               </button>
             </div>
           )}
