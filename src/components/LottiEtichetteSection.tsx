@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import {
   ALLERGENI_UE,
+  AllergeneProdottoRecord,
+  CATEGORIE_PRODOTTI,
+  CategoriaAllergeni,
   IngredienteLottoAbbinato,
   LottoMateriaPrimaRecord,
   LottoProdottoFinitoRecord,
@@ -45,6 +48,7 @@ interface LottiEtichetteSectionProps {
   lottiMateriePrime: LottoMateriaPrimaRecord[];
   ricette: RicettaProduzioneRecord[];
   lottiProdottiFiniti: LottoProdottoFinitoRecord[];
+  allergeni?: AllergeneProdottoRecord[];
   loading: boolean;
   onDataChanged: () => Promise<void>;
   onSupabaseError: (error: unknown) => void;
@@ -131,6 +135,7 @@ export function LottiEtichetteSection({
   lottiMateriePrime,
   ricette,
   lottiProdottiFiniti,
+  allergeni = [],
   loading,
   onDataChanged,
   onSupabaseError,
@@ -171,6 +176,8 @@ export function LottiEtichetteSection({
   const [ingredienteInput, setIngredienteInput] = useState('');
   const [ingredientiRicetta, setIngredientiRicetta] = useState<string[]>([]);
   const [allergeniRicetta, setAllergeniRicetta] = useState<string[]>([]);
+  const [categoriaAllergeni, setCategoriaAllergeni] =
+    useState<CategoriaAllergeni>('Panetteria');
   const [savingRicetta, setSavingRicetta] = useState(false);
   const [deletingRicettaId, setDeletingRicettaId] = useState<
     string | number | null
@@ -538,6 +545,7 @@ export function LottiEtichetteSection({
     setIngredienteInput('');
     setIngredientiRicetta([]);
     setAllergeniRicetta([]);
+    setCategoriaAllergeni('Panetteria');
   };
 
   const handleStartEditRicetta = (ricetta: RicettaProduzioneRecord) => {
@@ -556,6 +564,12 @@ export function LottiEtichetteSection({
     setAllergeniRicetta(
       Array.isArray(ricetta.allergeni) ? [...ricetta.allergeni] : []
     );
+    const matchingAllergene = allergeni.find(
+      (a) =>
+        a.prodotto.trim().toLowerCase() ===
+        (ricetta.nome_ricetta || '').trim().toLowerCase()
+    );
+    setCategoriaAllergeni(matchingAllergene?.categoria || 'Panetteria');
     ricettaFormRef.current?.scrollIntoView({
       behavior: 'smooth',
       block: 'start',
@@ -630,12 +644,52 @@ export function LottiEtichetteSection({
         return;
       }
 
+      // Sync automatically into Libro Allergeni (table: allergeni)
+      const previousRicetta = isEditing
+        ? ricette.find((r) => String(r.id) === String(editingRicettaId))
+        : undefined;
+      const oldNameLower = previousRicetta?.nome_ricetta.trim().toLowerCase();
+      const newNameLower = nomeTrim.toLowerCase();
+
+      const existingAllergeneRow =
+        allergeni.find(
+          (a) => a.prodotto.trim().toLowerCase() === newNameLower
+        ) ||
+        (oldNameLower
+          ? allergeni.find(
+              (a) => a.prodotto.trim().toLowerCase() === oldNameLower
+            )
+          : undefined);
+
+      const allergenePayload = {
+        prodotto: nomeTrim,
+        categoria: categoriaAllergeni,
+        lista_allergeni: allergeniRicetta,
+      };
+
+      const { error: allergeneError } = existingAllergeneRow
+        ? await supabase
+            .from('allergeni')
+            .update(allergenePayload)
+            .eq('id', existingAllergeneRow.id)
+        : await supabase.from('allergeni').insert([allergenePayload]);
+
+      if (allergeneError) {
+        onSupabaseError(allergeneError);
+        setRicettaFeedback({
+          type: 'error',
+          text: `Ricetta salvata, ma sincronizzazione nel Libro Allergeni non riuscita: ${allergeneError.message}`,
+        });
+        await onDataChanged();
+        return;
+      }
+
       resetRicettaForm();
       setRicettaFeedback({
         type: 'success',
         text: `Ricetta "${nomeTrim}" ${isEditing ? 'aggiornata' : 'salvata'} con ${finalIngredienti.length} ingredienti${
           parsedGiorniScadenza ? ` e scadenza a ${parsedGiorniScadenza} giorni` : ''
-        }.`,
+        } e ${existingAllergeneRow ? 'aggiornata' : 'inserita'} nel Libro Allergeni (${categoriaAllergeni}).`,
       });
       await onDataChanged();
     } catch (err) {
@@ -1478,6 +1532,31 @@ export function LottiEtichetteSection({
                     placeholder="Es. 3 (freschi) o 30 (biscotti)"
                     className="w-full min-h-[52px] rounded-xl border border-slate-300 bg-white px-4 font-mono-tabular text-base font-bold text-slate-900 focus:border-[#0F294A] focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-sm font-bold text-slate-800">
+                  Categoria Libro Allergeni (inserimento automatico)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {CATEGORIE_PRODOTTI.map((cat) => {
+                    const active = categoriaAllergeni === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategoriaAllergeni(cat)}
+                        className={`min-h-[44px] rounded-xl border px-3 text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#0F294A] bg-[#0F294A] text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

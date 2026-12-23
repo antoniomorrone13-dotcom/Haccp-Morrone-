@@ -1820,6 +1820,7 @@ export default function App() {
               lottiMateriePrime={lottiMateriePrime}
               ricette={ricetteProduzione}
               lottiProdottiFiniti={lottiProdottiFiniti}
+              allergeni={allergeni}
               loading={loading}
               onDataChanged={fetchAllData}
               onSupabaseError={handleSupabaseError}
