@@ -87,14 +87,44 @@ interface BluetoothDeviceLike {
   addEventListener: (event: string, listener: () => void) => void;
 }
 
+interface BluetoothScanFilter {
+  services?: string[];
+  namePrefix?: string;
+}
+
 interface NavigatorWithBluetooth extends Navigator {
   bluetooth?: {
     requestDevice: (options: {
       acceptAllDevices?: boolean;
+      filters?: BluetoothScanFilter[];
       optionalServices?: string[];
     }) => Promise<BluetoothDeviceLike>;
   };
 }
+
+const PRINTER_NAME_PREFIXES: string[] = [
+  'PL',
+  'Label',
+  'Polono',
+  'Nelko',
+  'Print',
+  'PRINTER',
+  'POS',
+  'MTP',
+  'XP',
+  'ZJ',
+  'RPP',
+  'PT-',
+  'BP',
+  'HM',
+  'BT',
+  'BLE',
+];
+
+const PRINTER_DEVICE_FILTERS: BluetoothScanFilter[] = [
+  ...PRINTER_SERVICE_UUIDS.map((uuid) => ({ services: [uuid] })),
+  ...PRINTER_NAME_PREFIXES.map((prefix) => ({ namePrefix: prefix })),
+];
 
 let cachedDevice: BluetoothDeviceLike | null = null;
 let cachedCharacteristic: BluetoothCharacteristicLike | null = null;
@@ -242,7 +272,8 @@ async function discoverWritableCharacteristic(
 }
 
 export async function connectBluetoothPrinter(
-  forceNewDevice = false
+  forceNewDevice = false,
+  showAllDevices = false
 ): Promise<{ name: string }> {
   const nav = navigator as NavigatorWithBluetooth;
   if (!nav.bluetooth) {
@@ -262,10 +293,17 @@ export async function connectBluetoothPrinter(
   // Reuse already-selected device if still paired and just disconnected
   let device = !forceNewDevice ? cachedDevice : null;
   if (!device) {
-    device = await nav.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: PRINTER_SERVICE_UUIDS,
-    });
+    device = await nav.bluetooth.requestDevice(
+      showAllDevices
+        ? {
+            acceptAllDevices: true,
+            optionalServices: PRINTER_SERVICE_UUIDS,
+          }
+        : {
+            filters: PRINTER_DEVICE_FILTERS,
+            optionalServices: PRINTER_SERVICE_UUIDS,
+          }
+    );
     device.addEventListener('gattserverdisconnected', () => {
       cachedCharacteristic = null;
       notifyListeners();
@@ -322,10 +360,14 @@ export async function printEscPosBluetooth(
   data: Uint8Array,
   options?: {
     forceNewDevice?: boolean;
+    showAllDevices?: boolean;
     onProgress?: (percent: number) => void;
   }
 ): Promise<{ printerName: string }> {
-  const { name } = await connectBluetoothPrinter(options?.forceNewDevice);
+  const { name } = await connectBluetoothPrinter(
+    options?.forceNewDevice,
+    options?.showAllDevices
+  );
   const ch = cachedCharacteristic;
   if (!ch) {
     throw new Error('Stampante Bluetooth non connessa.');

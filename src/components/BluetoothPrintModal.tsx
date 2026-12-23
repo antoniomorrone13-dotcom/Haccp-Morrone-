@@ -137,7 +137,7 @@ export function BluetoothPrintModal({
     }
   };
 
-  const handlePrint = async (forceNewDevice = false) => {
+  const handlePrint = async (forceNewDevice = false, showAllDevices = false) => {
     setPrinting(true);
     setProgress(0);
     setStatus(null);
@@ -149,6 +149,7 @@ export function BluetoothPrintModal({
           : onBuildEscPos(paperWidth);
       const res = await printEscPosBluetooth(payload, {
         forceNewDevice,
+        showAllDevices,
         onProgress: setProgress,
       });
       setPrinterName(res.printerName);
@@ -439,14 +440,23 @@ export function BluetoothPrintModal({
                   )}
                 </button>
 
-                {printerName && (
+                {printerName ? (
                   <button
                     type="button"
                     disabled={printing}
-                    onClick={() => void handlePrint(true)}
+                    onClick={() => void handlePrint(true, false)}
                     className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                   >
                     <span>Cambia stampante Bluetooth</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={printing}
+                    onClick={() => void handlePrint(true, true)}
+                    className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    <span>Non la vedi? Mostra tutti i dispositivi</span>
                   </button>
                 )}
               </div>
