@@ -450,13 +450,39 @@ export function BluetoothPrintModal({
                     <span>Cambia stampante Bluetooth</span>
                   </button>
                 ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={printing}
+                      onClick={() => void handlePrint(true, true)}
+                      className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <span>Non la vedi? Mostra tutti i dispositivi</span>
+                    </button>
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-[11px] sm:text-xs text-blue-950 leading-relaxed space-y-1">
+                      <p className="font-bold">
+                        Stampante già accoppiata ma non compare?
+                      </p>
+                      <p>
+                        Su <strong>PL80E</strong> e stampanti BLE, se risulta{' '}
+                        <em>&ldquo;Dispositivo connesso&rdquo;</em> nel Bluetooth del telefono o nell&apos;app Labelnize, smette di essere visibile a Chrome.{' '}
+                        <strong>Scollegala/dissociala dalle impostazioni Bluetooth del telefono</strong>, chiudi l&apos;app Labelnize, lasciala accesa e riprova la ricerca qui.
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                {onFallbackDownloadPdf && !onDownloadThermalLabelPdf && (
                   <button
                     type="button"
-                    disabled={printing}
-                    onClick={() => void handlePrint(true, true)}
-                    className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    onClick={() => {
+                      onFallbackDownloadPdf();
+                      onClose();
+                    }}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
                   >
-                    <span>Non la vedi? Mostra tutti i dispositivi</span>
+                    <Download className="h-4 w-4" />
+                    <span>Scarica PDF (per app Labelnize / stampa)</span>
                   </button>
                 )}
               </div>

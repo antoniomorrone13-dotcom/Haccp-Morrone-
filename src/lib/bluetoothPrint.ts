@@ -104,10 +104,13 @@ interface NavigatorWithBluetooth extends Navigator {
 
 const PRINTER_NAME_PREFIXES: string[] = [
   'PL',
+  'pl',
   'Label',
+  'label',
   'Polono',
   'Nelko',
   'Print',
+  'print',
   'PRINTER',
   'POS',
   'MTP',
