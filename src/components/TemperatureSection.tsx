@@ -24,7 +24,6 @@ import {
   getSogliaLabel,
 } from '../types/haccp';
 import {
-  AUTO_COMPILATION_ENABLED,
   AUTO_FULL_23_DATE_KEY,
   AUTO_GASTRONOMIA_DATE_KEY,
   formatTimeIT,
@@ -650,12 +649,7 @@ export function TemperatureSection({
 
         {selectedItem && isBancoGastronomiaItem(selectedItem) && (
           <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs sm:text-sm font-medium text-[#0F294A]">
-            <strong>Fascia operativa Banco Gastronomia (11:00 – 19:00):</strong>{' '}
-            {AUTO_COMPILATION_ENABLED
-              ? isInBancoGastronomiaWindow()
-                ? 'La registrazione automatica di giornata è attiva in questa fascia oraria.'
-                : 'La registrazione automatica avviene dopo le 11:00 e prima delle 19:00.'
-              : 'Compilazione automatica sospesa fino a nuovo ordine: registra manualmente la temperatura.'}
+            <strong>Fascia operativa Banco Gastronomia:</strong> 11:00 – 19:00.
           </div>
         )}
 

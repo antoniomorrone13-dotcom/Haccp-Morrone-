@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   Droplet,
   Minus,
   Plus,
@@ -16,7 +15,6 @@ import {
   TipoOperazioneOlio,
 } from '../types/haccp';
 import {
-  AUTO_COMPILATION_ENABLED,
   AUTO_FULL_23_DATE_KEY,
   calculateTpmForFryer,
   formatDateStringIT,
@@ -254,25 +252,6 @@ export function OlioSection({
         </h2>
         <p className="text-sm text-slate-500 mt-1">
           Registra rapidamente i test TPM (% Composti Polari), la filtrazione o il cambio completo dell&apos;olio.
-        </p>
-      </div>
-
-      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs sm:text-sm font-medium text-[#0F294A] flex items-start gap-2.5">
-        <Clock className="h-4 w-4 shrink-0 mt-0.5" />
-        <p>
-          {AUTO_COMPILATION_ENABLED ? (
-            <>
-              <strong>Controllo automatico Test TPM (ore 23:00):</strong>{' '}
-              {isAfterPulizieAutoDeadline()
-                ? 'Ore 23:00 raggiunte: eventuale Test TPM mancante per Gastronomia e Pizzeria (Vasca SX / Vasca DX) viene completato in automatico.'
-                : 'Se il Test TPM di una friggitrice o vasca (Gastronomia, Pizzeria SX, Pizzeria DX) non viene registrato manualmente entro le 23:00, verrà registrato automaticamente.'}
-            </>
-          ) : (
-            <>
-              <strong>Compilazione automatica sospesa fino a nuovo ordine:</strong>{' '}
-              registra manualmente i Test TPM e i cambi olio per Gastronomia e Pizzeria (Vasca SX / Vasca DX).
-            </>
-          )}
         </p>
       </div>
 

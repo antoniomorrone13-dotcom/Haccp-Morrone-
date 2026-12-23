@@ -33,7 +33,6 @@ import {
   ZONA_PULIZIE_SETTIMANALI,
 } from '../types/haccp';
 import {
-  AUTO_COMPILATION_ENABLED,
   AUTO_FULL_23_DATE_KEY,
   AUTO_GASTRONOMIA_DATE_KEY,
   AUTO_MONTHLY_PULIZIE_KEY,
@@ -329,16 +328,12 @@ export function DashboardOggi({
       const notes: string[] = [];
       if (!allowGastronomia && missingGastronomiaTemperatures.length > 0) {
         notes.push(
-          AUTO_COMPILATION_ENABLED
-            ? 'Piano gastronomia sarà registrato in automatico nella fascia 11:00 – 19:00.'
-            : 'Piano gastronomia può essere registrato nella fascia 11:00 – 19:00.'
+          'Piano gastronomia nella fascia operativa 11:00 – 19:00.'
         );
       }
       if (!allowPulizie && missingPulizie.length > 0) {
         notes.push(
-          AUTO_COMPILATION_ENABLED
-            ? 'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00 (con compilazione automatica entro le 23:00).'
-            : 'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00.'
+          'Le pulizie avvengono nella fascia pomeridiana 13:00 – 18:00.'
         );
       }
       const extraNote = notes.length > 0 ? ` ${notes.join(' ')}` : '';
@@ -1293,9 +1288,7 @@ export function DashboardOggi({
             Compilazione Rapida Manuale Controlli Giornalieri
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            {AUTO_COMPILATION_ENABLED
-              ? 'Registra con un tocco le rilevazioni mancanti della giornata con valori conformi.'
-              : 'Compilazione automatica sospesa fino a nuovo ordine. Usa questo pulsante solo se desideri registrare manualmente in un tocco i controlli odierni.'}
+            Registra con un tocco le rilevazioni mancanti della giornata con valori conformi.
           </p>
         </div>
 
