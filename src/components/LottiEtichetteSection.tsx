@@ -40,7 +40,11 @@ import {
   supabase,
 } from '../lib/supabase';
 import { downloadEtichettaProdottoPdf } from '../lib/pdfExport';
-import { buildEtichettaEscPos, buildEtichettaTspl } from '../lib/bluetoothPrint';
+import {
+  buildEtichettaCabJscript,
+  buildEtichettaEscPos,
+  buildEtichettaTspl,
+} from '../lib/bluetoothPrint';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintPreviewModal } from './PrintPreviewModal';
 
@@ -2294,6 +2298,11 @@ export function LottiEtichetteSection({
         onBuildTsplData={(labelSize) =>
           activeLabelPreview
             ? buildEtichettaTspl(activeLabelPreview, labelSize)
+            : new Uint8Array()
+        }
+        onBuildCabJscriptData={(labelSize) =>
+          activeLabelPreview
+            ? buildEtichettaCabJscript(activeLabelPreview, labelSize)
             : new Uint8Array()
         }
       >

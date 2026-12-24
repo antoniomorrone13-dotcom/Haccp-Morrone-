@@ -1376,3 +1376,322 @@ export function buildTestLabelTspl(labelSize: TsplLabelSize): Uint8Array {
   ];
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }
+
+// --- RAWBT & CAB EOS1 (JSCRIPT) SUPPORT ---
+
+export type RawBtProtocol = 'cab_jscript' | 'tspl' | 'escpos';
+
+const RAWBT_PROTOCOL_KEY = 'haccp_rawbt_protocol_v1';
+
+export function loadRawBtProtocol(
+  fallback: RawBtProtocol = 'cab_jscript'
+): RawBtProtocol {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(RAWBT_PROTOCOL_KEY);
+    if (raw === 'cab_jscript' || raw === 'tspl' || raw === 'escpos') {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+export function saveRawBtProtocol(protocol: RawBtProtocol): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RAWBT_PROTOCOL_KEY, protocol);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+export function buildRawBtIntentUrl(bytes: Uint8Array): string {
+  const b64 = bytesToBase64(bytes);
+  return `intent:base64,${b64}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
+}
+
+export function buildRawBtDirectUrl(bytes: Uint8Array): string {
+  const b64 = bytesToBase64(bytes);
+  return `rawbt:base64,${b64}`;
+}
+
+function escapeCabText(value: string): string {
+  return toAsciiSafe(value)
+    .replace(/;/g, ',')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
+function mapDensityToCabHeat(density?: number): number {
+  const d = clampNum(density ?? 8, 1, 15, 8);
+  // 5 (Chiara) -> -3, 8 (Media) -> 0, 12 (Scura) -> +4
+  return Math.max(-10, Math.min(10, Math.round(d - 8)));
+}
+
+function estimateCabCharsPerMm(pt: number): number {
+  // Swiss 721 average char width is ~0.52 * em height (1 pt = 0.3528 mm)
+  const mmPerChar = Math.max(0.9, pt * 0.3528 * 0.54);
+  return 1 / mmPerChar;
+}
+
+export function buildEtichettaCabJscript(
+  params: {
+    nomeProdotto: string;
+    ingredienti: string[];
+    allergeni: string[];
+    dataScadenza?: string | null;
+    codiceLotto: string;
+  },
+  labelSize: TsplLabelSize
+): Uint8Array {
+  const w = clampNum(labelSize.widthMm, 20, 120, 80);
+  const h = clampNum(labelSize.heightMm, 15, 250, 50);
+  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const feed = h + gap;
+  const heat = mapDensityToCabHeat(labelSize.density);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+
+  const margin = w <= 50 ? 2 : 3;
+  const innerW = Math.max(14, w - margin * 2);
+  const isCompact = h <= 42;
+  const scale = Math.min(w / 80, h / 50);
+
+  const cmds: string[] = [
+    'm m',
+    'J',
+    `H 75,${heat}`,
+    `S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`,
+  ];
+
+  // Header
+  const headerPt = Math.max(6, Math.min(11, Math.round(8 * scale)));
+  const headerLineH = headerPt * 0.3528 * 1.25;
+  let y = margin + headerLineH;
+
+  const headerText = 'PANIFICIO MORRONE COSIMO';
+  const headerWidthEst = headerText.length / estimateCabCharsPerMm(headerPt);
+  const headerX = Math.max(margin, (w - headerWidthEst) / 2);
+  cmds.push(
+    `T ${headerX.toFixed(1)},${y.toFixed(1)},0,5,pt${headerPt};${escapeCabText(headerText)}`
+  );
+
+  if (!isCompact) {
+    const subPt = Math.max(5, Math.min(8, Math.round(6 * scale)));
+    const subLineH = subPt * 0.3528 * 1.25;
+    y += subLineH;
+    const addr = 'Via delle Sirene sn - 74020 Torricella (TA)';
+    const addrX = Math.max(
+      margin,
+      (w - addr.length / estimateCabCharsPerMm(subPt)) / 2
+    );
+    cmds.push(
+      `T ${addrX.toFixed(1)},${y.toFixed(1)},0,3,pt${subPt};${escapeCabText(addr)}`
+    );
+    y += subLineH;
+    const tax = 'P.I. 03071610731 - C.F. MRRCSM77S02E882Q';
+    const taxX = Math.max(
+      margin,
+      (w - tax.length / estimateCabCharsPerMm(subPt)) / 2
+    );
+    cmds.push(
+      `T ${taxX.toFixed(1)},${y.toFixed(1)},0,3,pt${subPt};${escapeCabText(tax)}`
+    );
+  }
+
+  y += isCompact ? 1.5 : 2;
+  cmds.push(`G ${margin},${y.toFixed(1)},0;L:${innerW.toFixed(1)},0.3`);
+
+  // Product Name
+  const titlePt = Math.max(8, Math.min(16, Math.round(12 * scale)));
+  const titleLineH = titlePt * 0.3528 * 1.25;
+  const titleCols = Math.max(
+    8,
+    Math.floor(innerW * estimateCabCharsPerMm(titlePt))
+  );
+  y += titleLineH + (isCompact ? 0.5 : 1);
+  const titleLines = wrapText(params.nomeProdotto.toUpperCase(), titleCols);
+  for (const line of titleLines.slice(0, isCompact ? 2 : 3)) {
+    cmds.push(
+      `T ${margin},${y.toFixed(1)},0,5,pt${titlePt};${escapeCabText(line)}`
+    );
+    y += titleLineH;
+  }
+
+  // Reserve footer space
+  const footerH = isCompact ? 8.5 : Math.min(17, 12 * scale);
+  const footerLineY = Math.max(y + 1, h - margin - footerH);
+
+  // Ingredients & Allergens
+  const bodyPt = Math.max(5.5, Math.min(10, Math.round(7.5 * scale)));
+  const bodyLineH = bodyPt * 0.3528 * 1.3;
+  const bodyCols = Math.max(
+    12,
+    Math.floor(innerW * estimateCabCharsPerMm(bodyPt))
+  );
+  y += 0.5;
+  if (y + bodyLineH <= footerLineY) {
+    cmds.push(
+      `T ${margin},${y.toFixed(1)},0,5,pt${bodyPt};INGREDIENTI:`
+    );
+    y += bodyLineH;
+  }
+
+  const ingText = formatIngredientsForLabel(
+    params.ingredienti,
+    params.allergeni
+  );
+  const reserveAlg = params.allergeni.length > 0 ? bodyLineH * 1.2 : 0;
+  for (const line of wrapText(ingText || '-', bodyCols)) {
+    if (y + bodyLineH > footerLineY - reserveAlg) break;
+    cmds.push(
+      `T ${margin},${y.toFixed(1)},0,3,pt${bodyPt};${escapeCabText(line)}`
+    );
+    y += bodyLineH;
+  }
+
+  if (params.allergeni.length > 0 && y + bodyLineH <= footerLineY) {
+    y += 0.6;
+    const algStr = `ALLERGENI: ${params.allergeni
+      .map((a) => a.toUpperCase())
+      .join(', ')}`;
+    for (const line of wrapText(algStr, bodyCols)) {
+      if (y + bodyLineH > footerLineY) break;
+      cmds.push(
+        `T ${margin},${y.toFixed(1)},0,5,pt${bodyPt};${escapeCabText(line)}`
+      );
+      y += bodyLineH;
+    }
+  }
+
+  // Footer
+  cmds.push(`G ${margin},${footerLineY.toFixed(1)},0;L:${innerW.toFixed(1)},0.3`);
+  const lblPt = Math.max(5, Math.min(8, Math.round(5.5 * scale)));
+  const valPt = Math.max(7, Math.min(13, Math.round(9.5 * scale)));
+  const lblY = footerLineY + lblPt * 0.3528 * 1.3 + 0.6;
+  const valY = h - margin - 0.5;
+
+  const scadText = params.dataScadenza
+    ? formatDateStringIT(params.dataScadenza)
+    : '-';
+  const lottoText = escapeCabText(params.codiceLotto);
+  const rightLbl = 'LOTTO:';
+  const rightLblX = Math.max(
+    margin,
+    w - margin - rightLbl.length / estimateCabCharsPerMm(lblPt)
+  );
+  const rightValX = Math.max(
+    margin,
+    w - margin - lottoText.length / estimateCabCharsPerMm(valPt)
+  );
+
+  cmds.push(`T ${margin},${lblY.toFixed(1)},0,3,pt${lblPt};SCADENZA:`);
+  cmds.push(`T ${rightLblX.toFixed(1)},${lblY.toFixed(1)},0,3,pt${lblPt};${rightLbl}`);
+  cmds.push(`T ${margin},${valY.toFixed(1)},0,5,pt${valPt};${escapeCabText(scadText)}`);
+  cmds.push(`T ${rightValX.toFixed(1)},${valY.toFixed(1)},0,5,pt${valPt};${lottoText}`);
+
+  cmds.push(`A ${copies}`);
+  return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
+}
+
+export function buildGenericTextCabJscript(
+  title: string,
+  bodyText: string,
+  labelSize: TsplLabelSize
+): Uint8Array {
+  const w = clampNum(labelSize.widthMm, 20, 120, 80);
+  const h = clampNum(labelSize.heightMm, 15, 250, 50);
+  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const feed = h + gap;
+  const heat = mapDensityToCabHeat(labelSize.density);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+
+  const margin = w <= 50 ? 2 : 3;
+  const innerW = Math.max(14, w - margin * 2);
+  const fontPt = w >= 80 ? 7.5 : 6;
+  const lineH = fontPt * 0.3528 * 1.35;
+  const cols = Math.max(12, Math.floor(innerW * estimateCabCharsPerMm(fontPt)));
+
+  const headerY = margin + lineH;
+  const bodyStartY = headerY + lineH + 1.5;
+  const usableLines = wrapText(bodyText, cols);
+  const maxLinesPerPage = Math.max(
+    4,
+    Math.floor((h - margin - bodyStartY) / lineH)
+  );
+  const maxPages = 10;
+  const pageCount = Math.min(
+    maxPages,
+    Math.max(1, Math.ceil(usableLines.length / maxLinesPerPage))
+  );
+
+  const allCmds: string[] = [];
+  for (let p = 0; p < pageCount; p++) {
+    const chunk = usableLines.slice(
+      p * maxLinesPerPage,
+      (p + 1) * maxLinesPerPage
+    );
+    allCmds.push('m m');
+    allCmds.push('J');
+    allCmds.push(`H 75,${heat}`);
+    allCmds.push(`S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`);
+
+    const suffix = pageCount > 1 ? ` (${p + 1}/${pageCount})` : '';
+    const hdr = escapeCabText(`${title.toUpperCase()}${suffix}`.slice(0, cols));
+    allCmds.push(`T ${margin},${headerY.toFixed(1)},0,5,pt${fontPt};${hdr}`);
+    allCmds.push(
+      `G ${margin},${(headerY + 1.2).toFixed(1)},0;L:${innerW.toFixed(1)},0.3`
+    );
+
+    let py = bodyStartY;
+    for (const line of chunk) {
+      allCmds.push(
+        `T ${margin},${py.toFixed(1)},0,3,pt${fontPt};${escapeCabText(line)}`
+      );
+      py += lineH;
+    }
+    allCmds.push(`A ${copies}`);
+  }
+
+  return encodeAsciiBytes(`${allCmds.join('\r\n')}\r\n`);
+}
+
+export function buildTestLabelCabJscript(
+  labelSize: TsplLabelSize
+): Uint8Array {
+  const w = clampNum(labelSize.widthMm, 20, 120, 80);
+  const h = clampNum(labelSize.heightMm, 15, 250, 50);
+  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const feed = h + gap;
+  const heat = mapDensityToCabHeat(labelSize.density);
+  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+
+  const margin = w <= 50 ? 2 : 3;
+  const innerW = Math.max(14, w - margin * 2);
+
+  const cmds: string[] = [
+    'm m',
+    'J',
+    `H 75,${heat}`,
+    `S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`,
+    `T ${margin},7,0,5,pt10;PANIFICIO MORRONE`,
+    `G ${margin},9,0;L:${innerW.toFixed(1)},0.3`,
+    `T ${margin},14.5,0,5,pt8;TEST STAMPANTE CAB EOS1 OK`,
+    `T ${margin},20,0,3,pt8;FORMATO: ${w}x${h} mm (GAP ${gap} mm)`,
+    `T ${margin},25.5,0,3,pt7;DATA: ${escapeCabText(formatDateIT(new Date().toISOString()))}`,
+    `A ${copies}`,
+  ];
+  return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
+}
+

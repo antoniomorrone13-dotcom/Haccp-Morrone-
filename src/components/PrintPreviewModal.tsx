@@ -4,12 +4,14 @@ import {
   BluetoothPaperWidth,
   BluetoothProtocol,
   TsplLabelSize,
+  buildGenericTextCabJscript,
   buildGenericTextEscPos,
   buildGenericTextTspl,
   getConnectedPrinterName,
   subscribeBluetoothState,
 } from '../lib/bluetoothPrint';
 import { BluetoothPrintModal } from './BluetoothPrintModal';
+import { RawBtPrintModal } from './RawBtPrintModal';
 
 interface PrintPreviewModalProps {
   open: boolean;
@@ -20,6 +22,7 @@ interface PrintPreviewModalProps {
   onDownloadThermalLabelPdf?: (labelSize: TsplLabelSize) => void;
   onBuildBluetoothData?: (paperWidth: BluetoothPaperWidth) => Uint8Array;
   onBuildTsplData?: (labelSize: TsplLabelSize) => Uint8Array;
+  onBuildCabJscriptData?: (labelSize: TsplLabelSize) => Uint8Array;
   children: ReactNode;
 }
 
@@ -32,10 +35,12 @@ export function PrintPreviewModal({
   onDownloadThermalLabelPdf,
   onBuildBluetoothData,
   onBuildTsplData,
+  onBuildCabJscriptData,
   children,
 }: PrintPreviewModalProps) {
   const [pdfDownloaded, setPdfDownloaded] = useState(false);
   const [bluetoothOpen, setBluetoothOpen] = useState(false);
+  const [rawBtOpen, setRawBtOpen] = useState(false);
   const [connectedPrinter, setConnectedPrinter] = useState<string | null>(() =>
     getConnectedPrinterName()
   );
@@ -51,6 +56,7 @@ export function PrintPreviewModal({
     if (!open) {
       setPdfDownloaded(false);
       setBluetoothOpen(false);
+      setRawBtOpen(false);
     }
   }, [open]);
 
@@ -87,6 +93,18 @@ export function PrintPreviewModal({
     }
     const text = previewContentRef.current?.innerText || '';
     return buildGenericTextTspl(
+      subtitle || 'Documento HACCP',
+      text,
+      labelSize
+    );
+  };
+
+  const buildCabJscriptPayload = (labelSize: TsplLabelSize): Uint8Array => {
+    if (onBuildCabJscriptData) {
+      return onBuildCabJscriptData(labelSize);
+    }
+    const text = previewContentRef.current?.innerText || '';
+    return buildGenericTextCabJscript(
       subtitle || 'Documento HACCP',
       text,
       labelSize
@@ -156,7 +174,8 @@ export function PrintPreviewModal({
 
             <button
               type="button"
-              onClick={handleNativePrint}
+              onClick={() => setRawBtOpen(true)}
+              title="Stampa con RawBT (cab EOS1)"
               className="flex-1 sm:flex-none min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
             >
               <Printer className="h-4 w-4" />
@@ -195,6 +214,16 @@ export function PrintPreviewModal({
         onFallbackPrint={handleNativePrint}
         onFallbackDownloadPdf={handleDownload}
         onDownloadThermalLabelPdf={onDownloadThermalLabelPdf}
+      />
+
+      <RawBtPrintModal
+        open={rawBtOpen}
+        documentLabel={subtitle}
+        onClose={() => setRawBtOpen(false)}
+        onBuildCabJscript={buildCabJscriptPayload}
+        onBuildTspl={buildTsplPayload}
+        onBuildEscPos={buildEscPosPayload}
+        onFallbackSystemPrint={handleNativePrint}
       />
     </>
   );

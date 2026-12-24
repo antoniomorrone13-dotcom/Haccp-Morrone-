@@ -32,7 +32,11 @@ import {
   saveOperator,
   supabase,
 } from '../lib/supabase';
-import { buildEtichettaEscPos, buildEtichettaTspl } from '../lib/bluetoothPrint';
+import {
+  buildEtichettaCabJscript,
+  buildEtichettaEscPos,
+  buildEtichettaTspl,
+} from '../lib/bluetoothPrint';
 import { downloadEtichettaProdottoPdf } from '../lib/pdfExport';
 import { ConfirmActionModal } from './ConfirmActionModal';
 import { PrintPreviewModal } from './PrintPreviewModal';
@@ -1524,6 +1528,14 @@ export function AbbattitoreLottiSection({
         onBuildTsplData={(labelSize) =>
           lastLabelPreview
             ? buildEtichettaTspl(
+                buildLabelPayloadParams(lastLabelPreview),
+                labelSize
+              )
+            : new Uint8Array()
+        }
+        onBuildCabJscriptData={(labelSize) =>
+          lastLabelPreview
+            ? buildEtichettaCabJscript(
                 buildLabelPayloadParams(lastLabelPreview),
                 labelSize
               )
