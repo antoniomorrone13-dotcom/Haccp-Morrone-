@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Printer, Tag, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Printer, Tag, X } from 'lucide-react';
 import {
   BluetoothPaperWidth,
   RawBtProtocol,
   TSPL_LABEL_PRESETS,
   TsplLabelSize,
   TsplPrintOptions,
+  buildMinimalTestCabJscript,
   buildRawBtDirectUrl,
   buildRawBtIntentUrl,
   buildTestLabelCabJscript,
@@ -66,6 +67,7 @@ export function RawBtPrintModal({
   const [printOptions, setPrintOptions] = useState<TsplPrintOptions>(() =>
     loadTsplPrintOptions()
   );
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -73,6 +75,7 @@ export function RawBtPrintModal({
       setLabelSize(loadTsplLabelSize());
       setPrintOptions(loadTsplPrintOptions());
       setPaperWidth(loadBluetoothPaperWidth());
+      setCopiedCmd(false);
     }
   }, [open]);
 
@@ -92,9 +95,15 @@ export function RawBtPrintModal({
     };
   }, [labelSize, customDraft, printOptions]);
 
-  const { intentUrl, directUrl, testIntentUrl } = useMemo(() => {
+  const { intentUrl, directUrl, testIntentUrl, minimalTestIntentUrl, rawPayloadText } = useMemo(() => {
     if (!open) {
-      return { intentUrl: '#', directUrl: '#', testIntentUrl: '#' };
+      return {
+        intentUrl: '#',
+        directUrl: '#',
+        testIntentUrl: '#',
+        minimalTestIntentUrl: '#',
+        rawPayloadText: '',
+      };
     }
     try {
       const payload =
@@ -107,13 +116,26 @@ export function RawBtPrintModal({
         protocol === 'tspl'
           ? buildTestLabelTspl(effectiveLabelSize)
           : buildTestLabelCabJscript(effectiveLabelSize);
+      const minimalTestBytes = buildMinimalTestCabJscript(effectiveLabelSize);
+      const rawText =
+        protocol === 'escpos'
+          ? ''
+          : new TextDecoder('ascii').decode(payload);
       return {
         intentUrl: buildRawBtIntentUrl(payload),
         directUrl: buildRawBtDirectUrl(payload),
         testIntentUrl: buildRawBtIntentUrl(testBytes),
+        minimalTestIntentUrl: buildRawBtIntentUrl(minimalTestBytes),
+        rawPayloadText: rawText,
       };
     } catch {
-      return { intentUrl: '#', directUrl: '#', testIntentUrl: '#' };
+      return {
+        intentUrl: '#',
+        directUrl: '#',
+        testIntentUrl: '#',
+        minimalTestIntentUrl: '#',
+        rawPayloadText: '',
+      };
     }
   }, [
     open,
@@ -499,6 +521,46 @@ export function RawBtPrintModal({
               </a>
             </div>
 
+            {rawPayloadText && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(rawPayloadText);
+                    setCopiedCmd(true);
+                    window.setTimeout(() => setCopiedCmd(false), 2500);
+                  } catch {
+                    // ignore clipboard errors
+                  }
+                }}
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                {copiedCmd ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>Comandi copiati</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>
+                      Copia comandi {protocol === 'cab_jscript' ? 'JScript cab' : 'TSPL'}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {protocol === 'cab_jscript' && (
+              <a
+                href={minimalTestIntentUrl}
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Tag className="h-3.5 w-3.5" />
+                <span>Test minimo cab EOS1 (solo &ldquo;TEST OK&rdquo;)</span>
+              </a>
+            )}
+
             {onFallbackSystemPrint && (
               <button
                 type="button"
@@ -514,9 +576,23 @@ export function RawBtPrintModal({
             )}
           </div>
 
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            Assicurati di avere installata l&apos;app <strong>RawBT</strong> su Android e di aver selezionato la stampante <strong>cab EOS1</strong> (Bluetooth, Wi-Fi/LAN o USB) nelle impostazioni di RawBT. I dati vengono inviati in linguaggio nativo <strong>JScript cab</strong>.
-          </p>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] sm:text-xs text-amber-950 space-y-1.5 leading-relaxed">
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+              <span>Errore cab EOS1 &ldquo;846 (0) Processo terminato&rdquo;?</span>
+            </p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                <strong>Spegni e riaccendi</strong> la cab EOS1 dopo l&apos;errore per svuotare il buffer.
+              </li>
+              <li>
+                Prova il pulsante <strong>Test minimo cab EOS1</strong> qui sopra: se stampa &ldquo;TEST OK&rdquo;, il collegamento funziona e l&apos;etichetta completa è ora corretta (rimossi comandi decimali/velocità non graditi).
+              </li>
+              <li>
+                In <strong>RawBT → Impostazioni</strong> verifica che non ci siano byte iniziali ESC/POS o driver grafici attivi: per la cab EOS1 serve l&apos;invio <strong>Raw / grezzo</strong>.
+              </li>
+            </ul>
+          </div>
         </div>
       </div>
     </div>

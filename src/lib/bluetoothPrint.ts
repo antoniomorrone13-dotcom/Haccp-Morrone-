@@ -1434,12 +1434,6 @@ function escapeCabText(value: string): string {
     .trim();
 }
 
-function mapDensityToCabHeat(density?: number): number {
-  const d = clampNum(density ?? 8, 1, 15, 8);
-  // 5 (Chiara) -> -3, 8 (Media) -> 0, 12 (Scura) -> +4
-  return Math.max(-10, Math.min(10, Math.round(d - 8)));
-}
-
 function estimateCabCharsPerMm(pt: number): number {
   // Swiss 721 average char width is ~0.52 * em height (1 pt = 0.3528 mm)
   const mmPerChar = Math.max(0.9, pt * 0.3528 * 0.54);
@@ -1456,12 +1450,11 @@ export function buildEtichettaCabJscript(
   },
   labelSize: TsplLabelSize
 ): Uint8Array {
-  const w = clampNum(labelSize.widthMm, 20, 120, 80);
-  const h = clampNum(labelSize.heightMm, 15, 250, 50);
-  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
-  const heat = mapDensityToCabHeat(labelSize.density);
-  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+  const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
 
   const margin = w <= 50 ? 2 : 3;
   const innerW = Math.max(14, w - margin * 2);
@@ -1471,8 +1464,7 @@ export function buildEtichettaCabJscript(
   const cmds: string[] = [
     'm m',
     'J',
-    `H 75,${heat}`,
-    `S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`,
+    `S l1;0,0,${h},${feed},${w}`,
   ];
 
   // Header
@@ -1610,16 +1602,15 @@ export function buildGenericTextCabJscript(
   bodyText: string,
   labelSize: TsplLabelSize
 ): Uint8Array {
-  const w = clampNum(labelSize.widthMm, 20, 120, 80);
-  const h = clampNum(labelSize.heightMm, 15, 250, 50);
-  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
-  const heat = mapDensityToCabHeat(labelSize.density);
-  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+  const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
 
   const margin = w <= 50 ? 2 : 3;
   const innerW = Math.max(14, w - margin * 2);
-  const fontPt = w >= 80 ? 7.5 : 6;
+  const fontPt = w >= 80 ? 8 : 6;
   const lineH = fontPt * 0.3528 * 1.35;
   const cols = Math.max(12, Math.floor(innerW * estimateCabCharsPerMm(fontPt)));
 
@@ -1644,8 +1635,7 @@ export function buildGenericTextCabJscript(
     );
     allCmds.push('m m');
     allCmds.push('J');
-    allCmds.push(`H 75,${heat}`);
-    allCmds.push(`S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`);
+    allCmds.push(`S l1;0,0,${h},${feed},${w}`);
 
     const suffix = pageCount > 1 ? ` (${p + 1}/${pageCount})` : '';
     const hdr = escapeCabText(`${title.toUpperCase()}${suffix}`.slice(0, cols));
@@ -1670,27 +1660,39 @@ export function buildGenericTextCabJscript(
 export function buildTestLabelCabJscript(
   labelSize: TsplLabelSize
 ): Uint8Array {
-  const w = clampNum(labelSize.widthMm, 20, 120, 80);
-  const h = clampNum(labelSize.heightMm, 15, 250, 50);
-  const gap = clampNum(labelSize.gapMm, 0, 10, 2);
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
-  const heat = mapDensityToCabHeat(labelSize.density);
-  const copies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
+  const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
 
   const margin = w <= 50 ? 2 : 3;
-  const innerW = Math.max(14, w - margin * 2);
 
   const cmds: string[] = [
     'm m',
     'J',
-    `H 75,${heat}`,
-    `S l1;0,0,${h.toFixed(1)},${feed.toFixed(1)},${w.toFixed(1)}`,
-    `T ${margin},7,0,5,pt10;PANIFICIO MORRONE`,
-    `G ${margin},9,0;L:${innerW.toFixed(1)},0.3`,
-    `T ${margin},14.5,0,5,pt8;TEST STAMPANTE CAB EOS1 OK`,
-    `T ${margin},20,0,3,pt8;FORMATO: ${w}x${h} mm (GAP ${gap} mm)`,
-    `T ${margin},25.5,0,3,pt7;DATA: ${escapeCabText(formatDateIT(new Date().toISOString()))}`,
+    `S l1;0,0,${h},${feed},${w}`,
+    `T ${margin},10,0,5,pt10;PANIFICIO MORRONE`,
+    `T ${margin},18,0,3,pt8;TEST CAB EOS1 OK`,
+    `T ${margin},25,0,3,pt7;FORMATO: ${w}x${h} mm`,
     `A ${copies}`,
+  ];
+  return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
+}
+
+export function buildMinimalTestCabJscript(
+  labelSize: TsplLabelSize
+): Uint8Array {
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
+  const feed = h + gap;
+  const cmds = [
+    'm m',
+    'J',
+    `S l1;0,0,${h},${feed},${w}`,
+    'T 5,15,0,3,pt10;TEST OK',
+    'A 1',
   ];
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }
