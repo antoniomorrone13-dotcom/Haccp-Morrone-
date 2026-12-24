@@ -16,6 +16,7 @@ import {
   BluetoothAvailability,
   BluetoothPaperWidth,
   BluetoothProtocol,
+  CabLabelPreviewData,
   TSPL_LABEL_PRESETS,
   TsplLabelSize,
   TsplPrintOptions,
@@ -41,11 +42,13 @@ import {
   saveTsplPrintOptions,
   subscribeBluetoothState,
 } from '../lib/bluetoothPrint';
+import { TsplLabelPreview } from './TsplLabelPreview';
 
 interface BluetoothPrintModalProps {
   open: boolean;
   documentLabel?: string;
   defaultProtocol?: BluetoothProtocol;
+  labelPreviewData?: CabLabelPreviewData;
   onClose: () => void;
   onBuildEscPos: (paperWidth: BluetoothPaperWidth) => Uint8Array;
   onBuildTspl?: (labelSize: TsplLabelSize) => Uint8Array;
@@ -58,6 +61,7 @@ export function BluetoothPrintModal({
   open,
   documentLabel,
   defaultProtocol = 'escpos',
+  labelPreviewData,
   onClose,
   onBuildEscPos,
   onBuildTspl,
@@ -91,6 +95,7 @@ export function BluetoothPrintModal({
   const [tsplOptions, setTsplOptions] = useState<TsplPrintOptions>(() =>
     loadTsplPrintOptions()
   );
+  const [includeHeader, setIncludeHeader] = useState(false);
   const [printerName, setPrinterName] = useState<string | null>(() =>
     getConnectedPrinterName()
   );
@@ -137,6 +142,7 @@ export function BluetoothPrintModal({
       setPrinterName(name);
       setChannelInfo(getBluetoothChannelInfo());
       setAvailability(getWebBluetoothAvailability());
+      setIncludeHeader(false);
       if (onBuildTspl && (defaultProtocol === 'tspl' || isLikelyTsplPrinter(name))) {
         setProtocol('tspl');
       } else {
@@ -171,6 +177,7 @@ export function BluetoothPrintModal({
       ...base,
       density: tsplOptions.density,
       copies: tsplOptions.copies,
+      includeHeader,
     };
   };
 
@@ -627,6 +634,39 @@ export function BluetoothPrintModal({
                   </div>
                 </div>
               </div>
+
+              {/* Optional header toggle (PL80E default: OFF) */}
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeHeader}
+                  disabled={printing}
+                  onChange={(e) => setIncludeHeader(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0F294A] focus:ring-[#0F294A]"
+                />
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-slate-900">
+                    Includi intestazione azienda
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    Predefinito: disattivata (stampa diretta dal nome prodotto)
+                  </span>
+                </div>
+              </label>
+
+              {/* Live PL80E / TSPL print preview */}
+              {(() => {
+                const eff = getEffectiveLabelSize();
+                return (
+                  <TsplLabelPreview
+                    widthMm={eff.widthMm}
+                    heightMm={eff.heightMm}
+                    includeHeader={includeHeader}
+                    labelPreviewData={labelPreviewData}
+                    documentLabel={documentLabel}
+                  />
+                );
+              })()}
             </div>
           ) : (
             availability === 'supported' && (

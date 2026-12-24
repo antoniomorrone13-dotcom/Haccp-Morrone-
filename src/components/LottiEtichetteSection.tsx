@@ -2351,6 +2351,7 @@ export function LottiEtichetteSection({
               labelSize: {
                 widthMm: labelSize.widthMm,
                 heightMm: labelSize.heightMm,
+                includeHeader: Boolean(labelSize.includeHeader),
               },
             });
           }
@@ -2365,9 +2366,10 @@ export function LottiEtichetteSection({
             ? buildEtichettaTspl(activeLabelPreview, labelSize)
             : new Uint8Array()
         }
-        onBuildCabJscriptData={(labelSize) =>
+        labelPreviewData={activeLabelPreview || undefined}
+        onBuildCabJscriptData={(labelSize, extras) =>
           activeLabelPreview
-            ? buildEtichettaCabJscript(activeLabelPreview, labelSize)
+            ? buildEtichettaCabJscript(activeLabelPreview, labelSize, extras)
             : new Uint8Array()
         }
       >

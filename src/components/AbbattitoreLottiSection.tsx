@@ -1513,6 +1513,7 @@ export function AbbattitoreLottiSection({
               labelSize: {
                 widthMm: labelSize.widthMm,
                 heightMm: labelSize.heightMm,
+                includeHeader: Boolean(labelSize.includeHeader),
               },
             });
           }
@@ -1533,11 +1534,17 @@ export function AbbattitoreLottiSection({
               )
             : new Uint8Array()
         }
-        onBuildCabJscriptData={(labelSize) =>
+        labelPreviewData={
+          lastLabelPreview
+            ? buildLabelPayloadParams(lastLabelPreview)
+            : undefined
+        }
+        onBuildCabJscriptData={(labelSize, extras) =>
           lastLabelPreview
             ? buildEtichettaCabJscript(
                 buildLabelPayloadParams(lastLabelPreview),
-                labelSize
+                labelSize,
+                extras
               )
             : new Uint8Array()
         }

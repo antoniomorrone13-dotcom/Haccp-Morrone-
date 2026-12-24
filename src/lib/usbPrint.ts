@@ -213,7 +213,7 @@ async function ensureUsbConnection(forceNewDevice: boolean): Promise<{
     const msg = err instanceof Error ? err.message : '';
     if (msg.toLowerCase().includes('unable to claim')) {
       throw new Error(
-        'Porta USB occupata da un’altra app (es. RawBT). Chiudi completamente RawBT e riprova.'
+        'Porta USB occupata da un’altra app. Chiudi eventuali altre app di stampa e riprova.'
       );
     }
     throw err;

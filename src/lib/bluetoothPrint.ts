@@ -34,12 +34,32 @@ export interface TsplLabelSize {
   gapMm: number;
   density?: number;
   copies?: number;
+  includeHeader?: boolean;
 }
 
 export interface TsplPrintOptions {
   density: number; // 1..15
   copies: number; // 1..20
 }
+
+export interface CabLabelExtras {
+  telefono: string;
+  peso: string;
+  prezzo: string;
+  topOffsetMm?: number; // default 80 mm (8 cm) for labels >= 100mm tall
+  bottomBarMm?: number; // default 5 mm (0.5 cm)
+}
+
+export interface CabLabelPreviewData {
+  nomeProdotto: string;
+  ingredienti: string[];
+  allergeni: string[];
+  dataScadenza?: string | null;
+  codiceLotto: string;
+}
+
+export const DEFAULT_CAB_TOP_OFFSET_MM = 80;
+export const DEFAULT_CAB_BOTTOM_BAR_MM = 5;
 
 export const TSPL_LABEL_PRESETS: TsplLabelSize[] = [
   { id: '100x150', label: '100×150 mm', widthMm: 100, heightMm: 150, gapMm: 2 },
@@ -49,10 +69,21 @@ export const TSPL_LABEL_PRESETS: TsplLabelSize[] = [
   { id: '50x30', label: '50×30 mm', widthMm: 50, heightMm: 30, gapMm: 2 },
 ];
 
+export const CAB_LABEL_PRESETS: TsplLabelSize[] = [
+  { id: '105x150', label: '105×150 mm', widthMm: 105, heightMm: 150, gapMm: 2 },
+  { id: '100x150', label: '100×150 mm', widthMm: 100, heightMm: 150, gapMm: 2 },
+  { id: '100x100', label: '100×100 mm', widthMm: 100, heightMm: 100, gapMm: 2 },
+  { id: '80x50', label: '80×50 mm', widthMm: 80, heightMm: 50, gapMm: 2 },
+  { id: '60x40', label: '60×40 mm', widthMm: 60, heightMm: 40, gapMm: 2 },
+];
+
 const PAPER_WIDTH_STORAGE_KEY = 'haccp_bt_paper_width';
 const PROTOCOL_STORAGE_KEY = 'haccp_bt_protocol';
 const LABEL_SIZE_STORAGE_KEY = 'haccp_bt_tspl_label_size';
 const CUSTOM_LABEL_SIZE_STORAGE_KEY = 'haccp_bt_tspl_custom_size';
+const CAB_LABEL_SIZE_STORAGE_KEY = 'haccp_cab_label_size_v1';
+const CAB_CUSTOM_LABEL_SIZE_STORAGE_KEY = 'haccp_cab_custom_size_v1';
+const CAB_PHONE_STORAGE_KEY = 'haccp_cab_header_phone_v1';
 const TSPL_OPTIONS_STORAGE_KEY = 'haccp_bt_tspl_options';
 
 // Common BLE GATT Service UUIDs used by ESC/POS & TSPL thermal printers (58/80mm, PL80E/Labelnize)
@@ -363,6 +394,74 @@ export function loadTsplLabelSize(): TsplLabelSize {
 export function saveTsplLabelSize(sizeId: string): void {
   try {
     localStorage.setItem(LABEL_SIZE_STORAGE_KEY, sizeId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCabCustomLabelSize(): TsplLabelSize {
+  try {
+    const raw = localStorage.getItem(CAB_CUSTOM_LABEL_SIZE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TsplLabelSize>;
+      return makeCustomTsplLabelSize(
+        Number(parsed.widthMm ?? 105),
+        Number(parsed.heightMm ?? 150),
+        Number(parsed.gapMm ?? 2)
+      );
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return makeCustomTsplLabelSize(105, 150, 2);
+}
+
+export function saveCabCustomLabelSize(size: TsplLabelSize): void {
+  try {
+    localStorage.setItem(
+      CAB_CUSTOM_LABEL_SIZE_STORAGE_KEY,
+      JSON.stringify({
+        widthMm: size.widthMm,
+        heightMm: size.heightMm,
+        gapMm: size.gapMm,
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCabLabelSize(): TsplLabelSize {
+  try {
+    const raw = localStorage.getItem(CAB_LABEL_SIZE_STORAGE_KEY);
+    if (raw === 'custom') return loadCabCustomLabelSize();
+    const found = CAB_LABEL_PRESETS.find((p) => p.id === raw);
+    if (found) return found;
+  } catch {
+    // Ignore storage errors
+  }
+  return CAB_LABEL_PRESETS[0]; // 105×150 mm default for cab EOS1
+}
+
+export function saveCabLabelSize(sizeId: string): void {
+  try {
+    localStorage.setItem(CAB_LABEL_SIZE_STORAGE_KEY, sizeId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCabHeaderPhone(): string {
+  try {
+    return (localStorage.getItem(CAB_PHONE_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveCabHeaderPhone(phone: string): void {
+  try {
+    localStorage.setItem(CAB_PHONE_STORAGE_KEY, phone.trim());
   } catch {
     // Ignore storage errors
   }
@@ -1159,9 +1258,15 @@ export function buildEtichettaTspl(
   const dpm = 8; // 203 DPI
   const widthDots = Math.round(labelSize.widthMm * dpm);
   const heightDots = Math.round(labelSize.heightMm * dpm);
-  const isCompact = labelSize.heightMm <= 45;
-  const margin = isCompact ? 16 : 24;
-  const innerWidth = widthDots - margin * 2;
+  const isCompact = labelSize.heightMm <= 45 || labelSize.widthMm <= 55;
+  const isLarge = labelSize.widthMm >= 85 && labelSize.heightMm >= 100;
+  const outerMargin = isCompact ? 6 : isLarge ? 18 : 10;
+  const innerPad = isCompact ? 6 : isLarge ? 20 : 12;
+  const contentX = outerMargin + innerPad;
+  const innerWidth = Math.max(80, widthDots - contentX * 2);
+  const innerTop = outerMargin + innerPad;
+  const innerBottom = heightDots - outerMargin - innerPad;
+  const innerHeight = Math.max(80, innerBottom - innerTop);
   const cmds: string[] = [];
 
   const density = clampNum(labelSize.density ?? 8, 1, 15, 8);
@@ -1173,111 +1278,243 @@ export function buildEtichettaTspl(
   cmds.push('REFERENCE 0,0');
   cmds.push('CLS');
 
-  let y = isCompact ? 14 : 20;
-
-  // Header
-  const headerFont = labelSize.widthMm >= 75 ? '2' : '1';
-  const headerCharW = headerFont === '2' ? 12 : 8;
-  const headerLineH = headerFont === '2' ? 24 : 16;
-  const titleText = 'PANIFICIO MORRONE COSIMO';
-  const titleX = Math.max(
-    margin,
-    Math.round((widthDots - titleText.length * headerCharW) / 2)
+  // Outer card frame matching the Anteprima Documento format
+  cmds.push(
+    `BOX ${outerMargin},${outerMargin},${widthDots - outerMargin},${heightDots - outerMargin},${isLarge ? 4 : isCompact ? 2 : 3}`
   );
-  cmds.push(`TEXT ${titleX},${y},"${headerFont}",0,1,1,"${titleText}"`);
-  y += headerLineH;
 
-  if (!isCompact) {
-    const addr = 'Via delle Sirene sn - Torricella (TA)';
-    const addrX = Math.max(margin, Math.round((widthDots - addr.length * 8) / 2));
-    cmds.push(`TEXT ${addrX},${y},"1",0,1,1,"${addr}"`);
-    y += 16;
-    const tax = 'P.I. 03071610731 - C.F. MRRCSM77S02E882Q';
-    const taxX = Math.max(margin, Math.round((widthDots - tax.length * 8) / 2));
-    cmds.push(`TEXT ${taxX},${y},"1",0,1,1,"${tax}"`);
-    y += 18;
-  }
+  let y = innerTop;
 
-  cmds.push(`BAR ${margin},${y},${innerWidth},2`);
-  y += isCompact ? 10 : 16;
-
-  // Product Name
-  const prodFont = labelSize.widthMm >= 80 && labelSize.heightMm >= 80 ? '4' : labelSize.widthMm >= 60 ? '3' : '2';
-  const prodCharW = prodFont === '4' ? 24 : prodFont === '3' ? 16 : 12;
-  const prodLineH = prodFont === '4' ? 38 : prodFont === '3' ? 28 : 22;
-  const prodCols = Math.max(8, Math.floor(innerWidth / prodCharW));
-  const prodLines = wrapText(params.nomeProdotto.toUpperCase(), prodCols);
-  for (const line of prodLines.slice(0, isCompact ? 2 : 3)) {
-    cmds.push(
-      `TEXT ${margin},${y},"${prodFont}",0,1,1,"${escapeTsplText(line)}"`
+  // Header (PL80E / TSPL default: OFF unless explicitly enabled)
+  if (labelSize.includeHeader) {
+    const headerFont = isLarge ? '3' : labelSize.widthMm >= 70 ? '2' : '1';
+    const headerCharW = headerFont === '3' ? 16 : headerFont === '2' ? 12 : 8;
+    const headerLineH = headerFont === '3' ? 30 : headerFont === '2' ? 24 : 16;
+    const titleText = 'PANIFICIO MORRONE COSIMO';
+    const titleX = Math.max(
+      contentX,
+      Math.round((widthDots - titleText.length * headerCharW) / 2)
     );
-    y += prodLineH;
+    cmds.push(`TEXT ${titleX},${y},"${headerFont}",0,1,1,"${titleText}"`);
+    y += headerLineH;
+
+    if (!isCompact) {
+      const subFont = labelSize.widthMm >= 95 ? '2' : '1';
+      const subCharW = subFont === '2' ? 12 : 8;
+      const subLineH = subFont === '2' ? 22 : 16;
+      const addr = 'Via delle Sirene sn - 74020 Torricella (TA)';
+      const addrX = Math.max(
+        contentX,
+        Math.round((widthDots - addr.length * subCharW) / 2)
+      );
+      cmds.push(`TEXT ${addrX},${y},"${subFont}",0,1,1,"${addr}"`);
+      y += subLineH;
+      const tax = 'P.I. 03071610731 - C.F. MRRCSM77S02E882Q';
+      const taxX = Math.max(
+        contentX,
+        Math.round((widthDots - tax.length * subCharW) / 2)
+      );
+      cmds.push(`TEXT ${taxX},${y},"${subFont}",0,1,1,"${tax}"`);
+      y += subLineH + 4;
+    }
+
+    cmds.push(`BAR ${contentX},${y},${innerWidth},2`);
+    y += isCompact ? 6 : isLarge ? 20 : 12;
   }
-  y += isCompact ? 4 : 8;
 
-  // Reserve bottom footer height
-  const footerHeight = isCompact ? 62 : 96;
-  const bodyMaxY = Math.max(y + 18, heightDots - footerHeight);
+  // Reserve bottom section: dynamically pick largest font/multiplier that fits BOTH width and height budget
+  const scadText = params.dataScadenza
+    ? formatDateStringIT(params.dataScadenza)
+    : '-';
+  const maxFooterChars = Math.max(scadText.length, params.codiceLotto.length, 10);
+  const scadLblFont: '1' | '2' | '3' = isLarge ? '3' : labelSize.widthMm >= 65 ? '2' : '1';
+  const scadLblH = scadLblFont === '3' ? 24 : scadLblFont === '2' ? 20 : 12;
+  const scadBoxPadY = isCompact ? 5 : isLarge ? 18 : 8;
+  const scadBoxPadX = isCompact ? 6 : isLarge ? 20 : 10;
+  const sectionGap = isCompact ? 6 : isLarge ? 22 : 10;
+  const maxFooterH = Math.round(innerHeight * (labelSize.includeHeader ? 0.44 : 0.49));
+  const boxInnerW = Math.max(40, innerWidth - scadBoxPadX * 2);
 
-  // Ingredients
-  const bodyFont = labelSize.widthMm >= 80 && labelSize.heightMm >= 80 ? '2' : '1';
-  const bodyCharW = bodyFont === '2' ? 12 : 8;
-  const bodyLineH = bodyFont === '2' ? 22 : 15;
-  const bodyCols = Math.max(12, Math.floor(innerWidth / bodyCharW));
+  const valCandidates: Array<{
+    font: '2' | '3' | '4';
+    mulX: number;
+    mulY: number;
+    cw: number;
+    h: number;
+  }> = [
+    { font: '4', mulX: 2, mulY: 2, cw: 48, h: 64 },
+    { font: '3', mulX: 2, mulY: 2, cw: 32, h: 48 },
+    { font: '4', mulX: 1, mulY: 2, cw: 24, h: 64 },
+    { font: '4', mulX: 1, mulY: 1, cw: 24, h: 32 },
+    { font: '3', mulX: 1, mulY: 2, cw: 16, h: 48 },
+    { font: '3', mulX: 1, mulY: 1, cw: 16, h: 24 },
+    { font: '2', mulX: 1, mulY: 2, cw: 12, h: 40 },
+    { font: '2', mulX: 1, mulY: 1, cw: 12, h: 20 },
+  ];
 
-  if (y + bodyLineH <= bodyMaxY) {
+  let scadValCfg = valCandidates[valCandidates.length - 1];
+  for (const cand of valCandidates) {
+    const estScadBoxH = scadBoxPadY * 2 + scadLblH + (isCompact ? 3 : 6) + cand.h;
+    const estLottoH = scadLblH + (isCompact ? 3 : 6) + cand.h;
+    const estFooterH = 2 + sectionGap + estScadBoxH + sectionGap + estLottoH;
+    if (maxFooterChars * cand.cw <= boxInnerW && estFooterH <= maxFooterH) {
+      scadValCfg = cand;
+      break;
+    }
+  }
+
+  const labelValGap = isCompact ? 3 : isLarge ? 10 : 6;
+  const scadBoxH = scadBoxPadY * 2 + scadLblH + labelValGap + scadValCfg.h;
+  const lottoLblFont = scadLblFont;
+  const lottoLblH = scadLblH;
+  const lottoBlockH = lottoLblH + labelValGap + scadValCfg.h;
+  const footerHeight = 2 + sectionGap + scadBoxH + sectionGap + lottoBlockH;
+  const dividerY = innerBottom - footerHeight;
+  const bodyMaxY = Math.max(y + 24, dividerY - (isCompact ? 4 : 8));
+
+  // Small uppercase "PRODOTTO" label
+  const prodLblFont: '1' | '2' | '3' = scadLblFont;
+  const prodLblH = prodLblFont === '3' ? 28 : prodLblFont === '2' ? 22 : 14;
+  if (y + prodLblH + 28 <= bodyMaxY) {
+    cmds.push(`TEXT ${contentX},${y},"${prodLblFont}",0,1,1,"PRODOTTO"`);
+    y += prodLblH;
+  }
+
+  // Product Name — maximize to fill label width & height cleanly (up to 2 lines)
+  const prodUpper = params.nomeProdotto.toUpperCase();
+  const afterProdLblH = Math.max(24, bodyMaxY - y);
+  const titleCandidates: Array<{
+    font: '2' | '3' | '4';
+    mx: number;
+    my: number;
+    cw: number;
+    lh: number;
+  }> = [
+    { font: '4', mx: 2, my: 2, cw: 48, lh: 72 },
+    { font: '3', mx: 2, my: 2, cw: 32, lh: 54 },
+    { font: '4', mx: 1, my: 2, cw: 24, lh: 68 },
+    { font: '4', mx: 1, my: 1, cw: 24, lh: 36 },
+    { font: '3', mx: 1, my: 2, cw: 16, lh: 52 },
+    { font: '3', mx: 1, my: 1, cw: 16, lh: 26 },
+    { font: '2', mx: 1, my: 1, cw: 12, lh: 22 },
+  ];
+
+  let pickedTitle = titleCandidates[titleCandidates.length - 1];
+  let prodLines: string[] = [];
+  for (const cand of titleCandidates) {
+    const cols = Math.max(6, Math.floor(innerWidth / cand.cw));
+    const lines = wrapText(prodUpper, cols);
+    const estH = lines.length * cand.lh;
+    pickedTitle = cand;
+    prodLines = lines.slice(0, 2);
+    if (lines.length <= 2 && estH <= Math.max(cand.lh, afterProdLblH * 0.52)) {
+      break;
+    }
+  }
+  for (const line of prodLines) {
     cmds.push(
-      `TEXT ${margin},${y},"${bodyFont}",0,1,1,"INGREDIENTI:"`
+      `TEXT ${contentX},${y},"${pickedTitle.font}",0,${pickedTitle.mx},${pickedTitle.my},"${escapeTsplText(line)}"`
     );
-    y += bodyLineH;
+    y += pickedTitle.lh;
   }
+  y += isCompact ? 4 : isLarge ? 18 : 8;
+
+  // Ingredients & Allergens — auto-fill remaining space with the largest crisp TSPL font
   const ingText = formatIngredientsForLabel(
     params.ingredienti,
     params.allergeni
   );
-  for (const line of wrapText(ingText || '-', bodyCols)) {
-    if (y + bodyLineH > bodyMaxY - (params.allergeni.length > 0 ? bodyLineH : 0)) {
-      break;
-    }
+  const fullIngStr = `INGREDIENTI: ${ingText || '-'}`;
+  const algStr =
+    params.allergeni.length > 0
+      ? `ALLERGENI: ${params.allergeni.map((a) => a.toUpperCase()).join(', ')}`
+      : '';
+  const availableBodyH = Math.max(14, bodyMaxY - y);
+  const bodyCandidates: Array<{
+    font: '1' | '2' | '3' | '4';
+    cw: number;
+    lh: number;
+  }> = [
+    { font: '4', cw: 24, lh: 40 },
+    { font: '3', cw: 16, lh: 30 },
+    { font: '2', cw: 12, lh: 23 },
+    { font: '1', cw: 8, lh: 14 },
+  ];
+
+  let pickedBody = bodyCandidates[bodyCandidates.length - 1];
+  let ingLines: string[] = [];
+  let algLines: string[] = [];
+  for (const cand of bodyCandidates) {
+    const cols = Math.max(8, Math.floor(innerWidth / cand.cw));
+    const tryIng = wrapText(fullIngStr, cols);
+    const tryAlg = algStr ? wrapText(algStr, cols) : [];
+    const neededH =
+      tryIng.length * cand.lh +
+      (tryAlg.length > 0 ? (isCompact ? 3 : 8) + tryAlg.length * cand.lh : 0);
+    pickedBody = cand;
+    ingLines = tryIng;
+    algLines = tryAlg;
+    if (neededH <= availableBodyH) break;
+  }
+
+  const algGap = algLines.length > 0 ? (isCompact ? 3 : isLarge ? 12 : 6) : 0;
+  const totalIngBlockH =
+    ingLines.length * pickedBody.lh + algGap + algLines.length * pickedBody.lh;
+  let bodyY = y + Math.max(0, Math.round((availableBodyH - totalIngBlockH) * 0.42));
+
+  const reserveAlgH = algLines.length > 0 ? algLines.length * pickedBody.lh + algGap : 0;
+  for (const line of ingLines) {
+    if (bodyY + pickedBody.lh > bodyMaxY - reserveAlgH + 2) break;
     cmds.push(
-      `TEXT ${margin},${y},"${bodyFont}",0,1,1,"${escapeTsplText(line)}"`
+      `TEXT ${contentX},${bodyY},"${pickedBody.font}",0,1,1,"${escapeTsplText(line)}"`
     );
-    y += bodyLineH;
+    bodyY += pickedBody.lh;
   }
 
-  // Allergens
-  if (params.allergeni.length > 0 && y + bodyLineH <= bodyMaxY) {
-    y += isCompact ? 2 : 6;
-    const algStr = `ALLERGENI: ${params.allergeni.map((a) => a.toUpperCase()).join(', ')}`;
-    for (const line of wrapText(algStr, bodyCols)) {
-      if (y + bodyLineH > bodyMaxY) break;
+  if (algLines.length > 0 && bodyY + pickedBody.lh <= bodyMaxY + 2) {
+    bodyY += algGap;
+    for (const line of algLines) {
+      if (bodyY + pickedBody.lh > bodyMaxY + 2) break;
       cmds.push(
-        `TEXT ${margin},${y},"${bodyFont}",0,1,1,"${escapeTsplText(line)}"`
+        `TEXT ${contentX},${bodyY},"${pickedBody.font}",0,1,1,"${escapeTsplText(line)}"`
       );
-      y += bodyLineH;
+      bodyY += pickedBody.lh;
     }
   }
 
-  // Footer
-  const footerTop = Math.max(y + 4, heightDots - footerHeight);
-  cmds.push(`BAR ${margin},${footerTop},${innerWidth},2`);
-  const labelY = footerTop + (isCompact ? 8 : 14);
-  const valY = labelY + (isCompact ? 16 : 24);
-  const scadText = params.dataScadenza
-    ? formatDateStringIT(params.dataScadenza)
-    : '-';
-  const lottoText = escapeTsplText(params.codiceLotto);
-  const valFont = labelSize.widthMm >= 75 ? '3' : '2';
-  const valCharW = valFont === '3' ? 16 : 12;
+  // Footer: horizontal divider + boxed Expiry + CODICE LOTTO below on left
+  cmds.push(`BAR ${contentX},${dividerY},${innerWidth},2`);
 
-  cmds.push(`TEXT ${margin},${labelY},"1",0,1,1,"SCADENZA:"`);
-  const rightHeader = 'LOTTO';
+  const scadBoxTop = dividerY + sectionGap;
+  const scadBoxBottom = scadBoxTop + scadBoxH;
   cmds.push(
-    `TEXT ${Math.max(margin, widthDots - margin - rightHeader.length * 8)},${labelY},"1",0,1,1,"${rightHeader}"`
+    `BOX ${contentX},${scadBoxTop},${contentX + innerWidth},${scadBoxBottom},${isLarge ? 4 : 2}`
   );
-  cmds.push(`TEXT ${margin},${valY},"${valFont}",0,1,1,"${escapeTsplText(scadText)}"`);
+
+  const fullExpiryLabel = 'Da consumarsi preferibilmente entro / Scadenza:';
+  const scadLblCharW = scadLblFont === '3' ? 16 : scadLblFont === '2' ? 12 : 8;
+  const useLblFont =
+    fullExpiryLabel.length * scadLblCharW <= boxInnerW
+      ? scadLblFont
+      : fullExpiryLabel.length * 12 <= boxInnerW
+      ? '2'
+      : '1';
+  const scadLabel =
+    fullExpiryLabel.length * (useLblFont === '3' ? 16 : useLblFont === '2' ? 12 : 8) <=
+    boxInnerW
+      ? fullExpiryLabel
+      : 'Scadenza:';
   cmds.push(
-    `TEXT ${Math.max(margin, widthDots - margin - lottoText.length * valCharW)},${valY},"${valFont}",0,1,1,"${lottoText}"`
+    `TEXT ${contentX + scadBoxPadX},${scadBoxTop + scadBoxPadY},"${useLblFont}",0,1,1,"${scadLabel}"`
+  );
+  cmds.push(
+    `TEXT ${contentX + scadBoxPadX},${scadBoxTop + scadBoxPadY + scadLblH + labelValGap},"${scadValCfg.font}",0,${scadValCfg.mulX},${scadValCfg.mulY},"${escapeTsplText(scadText)}"`
+  );
+
+  const lottoTop = scadBoxBottom + sectionGap;
+  cmds.push(`TEXT ${contentX},${lottoTop},"${lottoLblFont}",0,1,1,"CODICE LOTTO"`);
+  cmds.push(
+    `TEXT ${contentX},${lottoTop + lottoLblH + labelValGap},"${scadValCfg.font}",0,${scadValCfg.mulX},${scadValCfg.mulY},"${escapeTsplText(params.codiceLotto)}"`
   );
 
   const labelCopies = clampNum(labelSize.copies ?? 1, 1, 20, 1);
@@ -1428,9 +1665,10 @@ export function buildRawBtDirectUrl(bytes: Uint8Array): string {
 }
 
 function escapeCabText(value: string): string {
-  return toAsciiSafe(value)
+  return toAsciiSafe(value.replace(/€/g, 'EUR '))
     .replace(/;/g, ',')
     .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
@@ -1451,6 +1689,39 @@ function estimateCabCharsPerMm(pt: number): number {
   return 1 / mmPerChar;
 }
 
+export function getCabLayoutOffsets(
+  heightMm: number,
+  extras?: Partial<CabLabelExtras>
+): { topOffsetMm: number; bottomBarMm: number } {
+  const h = Math.round(clampNum(heightMm, 15, 250, 150));
+  const topOffsetMm =
+    h >= 100
+      ? clampNum(
+          extras?.topOffsetMm ?? DEFAULT_CAB_TOP_OFFSET_MM,
+          0,
+          Math.max(0, h - 40),
+          DEFAULT_CAB_TOP_OFFSET_MM
+        )
+      : 0;
+  const bottomBarMm =
+    h >= 40
+      ? clampNum(
+          extras?.bottomBarMm ?? DEFAULT_CAB_BOTTOM_BAR_MM,
+          0,
+          15,
+          DEFAULT_CAB_BOTTOM_BAR_MM
+        )
+      : 0;
+  return { topOffsetMm, bottomBarMm };
+}
+
+export function buildCabHeaderLine2(telefono?: string): string {
+  const cleanPhone = (telefono || '').trim();
+  return cleanPhone
+    ? `Via delle Sirene sn - 74020 Torricella (TA) - Tel. ${cleanPhone}`
+    : 'Via delle Sirene sn - 74020 Torricella (TA)';
+}
+
 export function buildEtichettaCabJscript(
   params: {
     nomeProdotto: string;
@@ -1459,18 +1730,24 @@ export function buildEtichettaCabJscript(
     dataScadenza?: string | null;
     codiceLotto: string;
   },
-  labelSize: TsplLabelSize
+  labelSize: TsplLabelSize,
+  extras?: Partial<CabLabelExtras>
 ): Uint8Array {
-  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
-  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 105));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 150));
   const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
   const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
 
+  const { topOffsetMm, bottomBarMm } = getCabLayoutOffsets(h, extras);
+  const contentTop = topOffsetMm;
+  const contentBottom = h - bottomBarMm;
+  const contentH = Math.max(25, contentBottom - contentTop);
+
   const margin = w <= 50 ? 2 : 3;
   const innerW = Math.max(14, w - margin * 2);
-  const isCompact = h <= 42;
-  const scale = Math.min(w / 80, h / 50);
+  const isCompact = contentH <= 42;
+  const scale = Math.min(w / 100, contentH / 65);
 
   const cabParams = mapDensityToCabParams(labelSize.density);
   const cmds: string[] = [
@@ -1480,131 +1757,187 @@ export function buildEtichettaCabJscript(
     `S l1;0,0,${h},${feed},${w}`,
   ];
 
-  // Header
-  const headerPt = Math.max(6, Math.min(11, Math.round(8 * scale)));
-  const headerLineH = headerPt * 0.3528 * 1.25;
-  let y = margin + headerLineH;
+  // 2-line centered Header (no fiscal code, with phone number) — larger bold type
+  const headerPt = Math.max(9, Math.min(15, Math.round(13 * scale)));
+  const headerLineH = headerPt * 0.3528 * 1.18;
+  let y = contentTop + (isCompact ? 1.2 : 1.5) + headerLineH;
 
   const headerText = 'PANIFICIO MORRONE COSIMO';
-  const headerWidthEst = headerText.length / estimateCabCharsPerMm(headerPt);
-  const headerX = Math.max(margin, (w - headerWidthEst) / 2);
+  const headerX = Math.max(
+    margin,
+    (w - headerText.length / estimateCabCharsPerMm(headerPt)) / 2
+  );
   cmds.push(
     `T ${headerX.toFixed(1)},${y.toFixed(1)},0,5,pt${headerPt};${escapeCabText(headerText)}`
   );
 
-  if (!isCompact) {
-    const subPt = Math.max(5, Math.min(8, Math.round(6 * scale)));
-    const subLineH = subPt * 0.3528 * 1.25;
-    y += subLineH;
-    const addr = 'Via delle Sirene sn - 74020 Torricella (TA)';
-    const addrX = Math.max(
-      margin,
-      (w - addr.length / estimateCabCharsPerMm(subPt)) / 2
-    );
-    cmds.push(
-      `T ${addrX.toFixed(1)},${y.toFixed(1)},0,3,pt${subPt};${escapeCabText(addr)}`
-    );
-    y += subLineH;
-    const tax = 'P.I. 03071610731 - C.F. MRRCSM77S02E882Q';
-    const taxX = Math.max(
-      margin,
-      (w - tax.length / estimateCabCharsPerMm(subPt)) / 2
-    );
-    cmds.push(
-      `T ${taxX.toFixed(1)},${y.toFixed(1)},0,3,pt${subPt};${escapeCabText(tax)}`
-    );
-  }
+  const rawLine2 = buildCabHeaderLine2(extras?.telefono);
+  const fitPt =
+    rawLine2.length <= Math.floor(innerW * estimateCabCharsPerMm(9))
+      ? 9
+      : rawLine2.length <= Math.floor(innerW * estimateCabCharsPerMm(8))
+      ? 8
+      : 7;
+  const subPt = Math.max(6, Math.min(fitPt, Math.round(fitPt * Math.max(0.9, scale))));
+  const subMaxCols = Math.max(20, Math.floor(innerW * estimateCabCharsPerMm(subPt)));
+  const subLineH = subPt * 0.3528 * 1.18;
+  y += subLineH + 0.6;
+  const line2Safe = rawLine2.slice(0, subMaxCols);
+  const line2X = Math.max(
+    margin,
+    (w - line2Safe.length / estimateCabCharsPerMm(subPt)) / 2
+  );
+  cmds.push(
+    `T ${line2X.toFixed(1)},${y.toFixed(1)},0,3,pt${subPt};${escapeCabText(line2Safe)}`
+  );
 
-  y += isCompact ? 1.5 : 2;
-  cmds.push(`G ${margin},${y.toFixed(1)},0;L:${innerW.toFixed(1)},0.3`);
+  y += isCompact ? 1.2 : 1.8;
+  cmds.push(`G ${margin},${y.toFixed(1)},0;L:${innerW.toFixed(1)},0.4`);
 
-  // Product Name
-  const titlePt = Math.max(8, Math.min(16, Math.round(12 * scale)));
-  const titleLineH = titlePt * 0.3528 * 1.25;
+  // Centered Product Name — larger, bold focal point
+  const titlePt = Math.max(11, Math.min(22, Math.round(20 * scale)));
+  const titleLineH = titlePt * 0.3528 * 1.12;
   const titleCols = Math.max(
-    8,
+    7,
     Math.floor(innerW * estimateCabCharsPerMm(titlePt))
   );
   y += titleLineH + (isCompact ? 0.5 : 1);
   const titleLines = wrapText(params.nomeProdotto.toUpperCase(), titleCols);
-  for (const line of titleLines.slice(0, isCompact ? 2 : 3)) {
+  for (const line of titleLines.slice(0, 2)) {
+    const lineX = Math.max(
+      margin,
+      (w - line.length / estimateCabCharsPerMm(titlePt)) / 2
+    );
     cmds.push(
-      `T ${margin},${y.toFixed(1)},0,5,pt${titlePt};${escapeCabText(line)}`
+      `T ${lineX.toFixed(1)},${y.toFixed(1)},0,5,pt${titlePt};${escapeCabText(line)}`
     );
     y += titleLineH;
   }
 
-  // Reserve footer space
-  const footerH = isCompact ? 8.5 : Math.min(17, 12 * scale);
-  const footerLineY = Math.max(y + 1, h - margin - footerH);
+  const pesoClean = (extras?.peso || '').trim();
+  const prezzoClean = (extras?.prezzo || '').trim();
+  const hasPesoPrezzo = Boolean(pesoClean || prezzoClean);
 
-  // Ingredients & Allergens
-  const bodyPt = Math.max(5.5, Math.min(10, Math.round(7.5 * scale)));
-  const bodyLineH = bodyPt * 0.3528 * 1.3;
-  const bodyCols = Math.max(
-    12,
-    Math.floor(innerW * estimateCabCharsPerMm(bodyPt))
-  );
-  y += 0.5;
-  if (y + bodyLineH <= footerLineY) {
-    cmds.push(
-      `T ${margin},${y.toFixed(1)},0,5,pt${bodyPt};INGREDIENTI:`
-    );
-    y += bodyLineH;
-  }
+  // Reserve footer space (Scadenza left, Lotto right) + optional Peso/Prezzo row
+  const footerH = isCompact ? 9 : 13;
+  const pesoPrezzoH = hasPesoPrezzo ? (isCompact ? 6.5 : 8.5) : 0;
+  const footerLineY = Math.max(y + 0.8, contentBottom - footerH - 1.5);
+  const ingredientsBottomLimit = footerLineY - pesoPrezzoH - 1;
 
+  // Ingredients & Allergens — auto-fit from pt10 down to pt8 so long recipes stay complete
   const ingText = formatIngredientsForLabel(
     params.ingredienti,
     params.allergeni
   );
-  const reserveAlg = params.allergeni.length > 0 ? bodyLineH * 1.2 : 0;
+  const algStr =
+    params.allergeni.length > 0
+      ? `ALLERGENI: ${params.allergeni.map((a) => a.toUpperCase()).join(', ')}`
+      : '';
+  const bodyStartY = y + 0.3;
+  const availableIngH = Math.max(4, ingredientsBottomLimit - bodyStartY);
+
+  let chosenBodyPt = Math.max(7, Math.min(11, Math.round(10 * scale)));
+  for (const candidate of [10, 9, 8, 7]) {
+    const pt = Math.max(7, Math.round(candidate * Math.min(1.05, Math.max(0.85, scale))));
+    const cols = Math.max(14, Math.floor(innerW * estimateCabCharsPerMm(pt)));
+    const lh = pt * 0.3528 * 1.24;
+    const neededLines =
+      1 +
+      wrapText(ingText || '-', cols).length +
+      (algStr ? wrapText(algStr, cols).length : 0);
+    chosenBodyPt = pt;
+    if (neededLines * lh <= availableIngH) break;
+  }
+
+  const bodyLineH = chosenBodyPt * 0.3528 * 1.24;
+  const bodyCols = Math.max(
+    14,
+    Math.floor(innerW * estimateCabCharsPerMm(chosenBodyPt))
+  );
+  y = bodyStartY;
+  if (y + bodyLineH <= ingredientsBottomLimit) {
+    cmds.push(`T ${margin},${y.toFixed(1)},0,5,pt${chosenBodyPt};INGREDIENTI:`);
+    y += bodyLineH;
+  }
+
+  const reserveAlg = algStr ? bodyLineH * 1.15 : 0;
   for (const line of wrapText(ingText || '-', bodyCols)) {
-    if (y + bodyLineH > footerLineY - reserveAlg) break;
+    if (y + bodyLineH > ingredientsBottomLimit - reserveAlg) break;
     cmds.push(
-      `T ${margin},${y.toFixed(1)},0,3,pt${bodyPt};${escapeCabText(line)}`
+      `T ${margin},${y.toFixed(1)},0,3,pt${chosenBodyPt};${escapeCabText(line)}`
     );
     y += bodyLineH;
   }
 
-  if (params.allergeni.length > 0 && y + bodyLineH <= footerLineY) {
-    y += 0.6;
-    const algStr = `ALLERGENI: ${params.allergeni
-      .map((a) => a.toUpperCase())
-      .join(', ')}`;
+  if (algStr && y + bodyLineH <= ingredientsBottomLimit) {
+    y += 0.4;
     for (const line of wrapText(algStr, bodyCols)) {
-      if (y + bodyLineH > footerLineY) break;
+      if (y + bodyLineH > ingredientsBottomLimit) break;
       cmds.push(
-        `T ${margin},${y.toFixed(1)},0,5,pt${bodyPt};${escapeCabText(line)}`
+        `T ${margin},${y.toFixed(1)},0,5,pt${chosenBodyPt};${escapeCabText(line)}`
       );
       y += bodyLineH;
     }
   }
 
-  // Footer
-  cmds.push(`G ${margin},${footerLineY.toFixed(1)},0;L:${innerW.toFixed(1)},0.3`);
-  const lblPt = Math.max(5, Math.min(8, Math.round(5.5 * scale)));
-  const valPt = Math.max(7, Math.min(13, Math.round(9.5 * scale)));
-  const lblY = footerLineY + lblPt * 0.3528 * 1.3 + 0.6;
-  const valY = h - margin - 0.5;
+  // Optional Peso (left) & Prezzo (right) right above footer line
+  if (hasPesoPrezzo) {
+    const ppPt = isCompact ? 10 : 13;
+    const ppY = footerLineY - 2;
+    if (pesoClean) {
+      cmds.push(
+        `T ${margin},${ppY.toFixed(1)},0,5,pt${ppPt};${escapeCabText(`PESO: ${pesoClean}`)}`
+      );
+    }
+    if (prezzoClean) {
+      const prezzoLabel = escapeCabText(`PREZZO: ${prezzoClean}`);
+      const prezzoX = Math.max(
+        margin,
+        w - margin - prezzoLabel.length / estimateCabCharsPerMm(ppPt)
+      );
+      cmds.push(
+        `T ${prezzoX.toFixed(1)},${ppY.toFixed(1)},0,5,pt${ppPt};${prezzoLabel}`
+      );
+    }
+  }
+
+  // Footer divider + Scadenza (left) & Lotto (right) — enlarged size at previous position
+  cmds.push(`G ${margin},${footerLineY.toFixed(1)},0;L:${innerW.toFixed(1)},0.4`);
+  const lblPt = isCompact ? 7 : 9;
+  const valPt = isCompact ? 11 : 15;
+  const lblY = footerLineY + lblPt * 0.3528 * 1.15 + 0.8;
+  const valY = contentBottom - 2;
 
   const scadText = params.dataScadenza
     ? formatDateStringIT(params.dataScadenza)
     : '-';
   const lottoText = escapeCabText(params.codiceLotto);
   const rightLbl = 'LOTTO:';
+  const boldCharsPerMm = 1 / Math.max(0.95, valPt * 0.3528 * 0.6);
   const rightLblX = Math.max(
     margin,
     w - margin - rightLbl.length / estimateCabCharsPerMm(lblPt)
   );
   const rightValX = Math.max(
     margin,
-    w - margin - lottoText.length / estimateCabCharsPerMm(valPt)
+    w - margin - lottoText.length / boldCharsPerMm
   );
 
   cmds.push(`T ${margin},${lblY.toFixed(1)},0,3,pt${lblPt};SCADENZA:`);
-  cmds.push(`T ${rightLblX.toFixed(1)},${lblY.toFixed(1)},0,3,pt${lblPt};${rightLbl}`);
-  cmds.push(`T ${margin},${valY.toFixed(1)},0,5,pt${valPt};${escapeCabText(scadText)}`);
-  cmds.push(`T ${rightValX.toFixed(1)},${valY.toFixed(1)},0,5,pt${valPt};${lottoText}`);
+  cmds.push(
+    `T ${rightLblX.toFixed(1)},${lblY.toFixed(1)},0,3,pt${lblPt};${rightLbl}`
+  );
+  cmds.push(
+    `T ${margin},${valY.toFixed(1)},0,5,pt${valPt};${escapeCabText(scadText)}`
+  );
+  cmds.push(
+    `T ${rightValX.toFixed(1)},${valY.toFixed(1)},0,5,pt${valPt};${lottoText}`
+  );
+
+  // Solid black bar across the final 0.5 cm (5 mm) of the label
+  if (bottomBarMm > 0) {
+    cmds.push(`G 0,${h - bottomBarMm},0;R:${w},${bottomBarMm}`);
+  }
 
   cmds.push(`A ${copies}`);
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
@@ -1613,26 +1946,31 @@ export function buildEtichettaCabJscript(
 export function buildGenericTextCabJscript(
   title: string,
   bodyText: string,
-  labelSize: TsplLabelSize
+  labelSize: TsplLabelSize,
+  extras?: Partial<CabLabelExtras>
 ): Uint8Array {
-  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
-  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 105));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 150));
   const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
   const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
 
-  const margin = w <= 50 ? 2 : 3;
+  const { topOffsetMm, bottomBarMm } = getCabLayoutOffsets(h, extras);
+  const contentTop = topOffsetMm;
+  const contentBottom = h - bottomBarMm;
+
+  const margin = w <= 50 ? 2 : 4;
   const innerW = Math.max(14, w - margin * 2);
   const fontPt = w >= 80 ? 8 : 6;
   const lineH = fontPt * 0.3528 * 1.35;
   const cols = Math.max(12, Math.floor(innerW * estimateCabCharsPerMm(fontPt)));
 
-  const headerY = margin + lineH;
+  const headerY = contentTop + margin + lineH;
   const bodyStartY = headerY + lineH + 1.5;
   const usableLines = wrapText(bodyText, cols);
   const maxLinesPerPage = Math.max(
     4,
-    Math.floor((h - margin - bodyStartY) / lineH)
+    Math.floor((contentBottom - 2 - bodyStartY) / lineH)
   );
   const maxPages = 10;
   const pageCount = Math.min(
@@ -1666,6 +2004,9 @@ export function buildGenericTextCabJscript(
       );
       py += lineH;
     }
+    if (bottomBarMm > 0) {
+      allCmds.push(`G 0,${h - bottomBarMm},0;R:${w},${bottomBarMm}`);
+    }
     allCmds.push(`A ${copies}`);
   }
 
@@ -1673,42 +2014,51 @@ export function buildGenericTextCabJscript(
 }
 
 export function buildTestLabelCabJscript(
-  labelSize: TsplLabelSize
+  labelSize: TsplLabelSize,
+  extras?: Partial<CabLabelExtras>
 ): Uint8Array {
-  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
-  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 105));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 150));
   const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
   const copies = Math.round(clampNum(labelSize.copies ?? 1, 1, 20, 1));
+  const { topOffsetMm, bottomBarMm } = getCabLayoutOffsets(h, extras);
 
-  const margin = w <= 50 ? 2 : 3;
-
+  const margin = w <= 50 ? 2 : 4;
   const cabParams = mapDensityToCabParams(labelSize.density);
+  const line1 = 'PANIFICIO MORRONE COSIMO';
+  const line2 = buildCabHeaderLine2(extras?.telefono);
+  const y0 = topOffsetMm + 6;
   const cmds: string[] = [
     'm m',
     'J',
     `H ${cabParams.speed},${cabParams.heat}`,
     `S l1;0,0,${h},${feed},${w}`,
-    `T ${margin},10,0,5,pt10;PANIFICIO MORRONE`,
-    `T ${margin},18,0,3,pt8;TEST CAB EOS1 OK`,
-    `T ${margin},25,0,3,pt7;FORMATO: ${w}x${h} mm`,
-    `A ${copies}`,
+    `T ${margin},${y0},0,5,pt10;${escapeCabText(line1)}`,
+    `T ${margin},${y0 + 5},0,3,pt7;${escapeCabText(line2)}`,
+    `T ${margin},${y0 + 13},0,5,pt9;TEST CAB EOS1 OK`,
+    `T ${margin},${y0 + 20},0,3,pt7;FORMATO: ${w}x${h} mm (offset ${topOffsetMm} mm)`,
   ];
+  if (bottomBarMm > 0) {
+    cmds.push(`G 0,${h - bottomBarMm},0;R:${w},${bottomBarMm}`);
+  }
+  cmds.push(`A ${copies}`);
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);
 }
 
 export function buildMinimalTestCabJscript(
   labelSize: TsplLabelSize
 ): Uint8Array {
-  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 80));
-  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 50));
+  const w = Math.round(clampNum(labelSize.widthMm, 20, 120, 105));
+  const h = Math.round(clampNum(labelSize.heightMm, 15, 250, 150));
   const gap = Math.round(clampNum(labelSize.gapMm, 0, 10, 2));
   const feed = h + gap;
+  const { topOffsetMm } = getCabLayoutOffsets(h);
   const cmds = [
     'm m',
     'J',
     `S l1;0,0,${h},${feed},${w}`,
-    'T 5,15,0,3,pt10;TEST OK',
+    `T 5,${topOffsetMm + 15},0,3,pt10;TEST OK`,
     'A 1',
   ];
   return encodeAsciiBytes(`${cmds.join('\r\n')}\r\n`);

@@ -837,7 +837,11 @@ export function downloadEtichettaProdottoPdf(params: {
   allergeni: string[];
   dataScadenza?: string | null;
   codiceLotto: string;
-  labelSize?: { widthMm: number; heightMm: number };
+  labelSize?: {
+    widthMm: number;
+    heightMm: number;
+    includeHeader?: boolean;
+  };
 }) {
   const {
     nomeProdotto,
@@ -881,114 +885,268 @@ export function downloadEtichettaProdottoPdf(params: {
   if (labelSize) {
     const w = labelSize.widthMm;
     const h = labelSize.heightMm;
+    const includeHeader = Boolean(
+      (labelSize as { includeHeader?: boolean }).includeHeader
+    );
     const isLandscape = w > h;
     const doc = new jsPDF({
       orientation: isLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
       format: isLandscape ? [w, h] : [h, w],
     });
-    // Ensure jsPDF page matches width x height regardless of internal orientation swap
     const pageW = doc.internal.pageSize.getWidth();
     const pageH = doc.internal.pageSize.getHeight();
-    const scale = Math.min(pageW / 80, pageH / 50);
-    const pad = Math.max(2, Math.min(5, 3 * scale));
-    const innerW = pageW - pad * 2;
-    const isCompact = pageH <= 42;
-    let y = pad + (isCompact ? 2.5 : 3.5);
+    const minDim = Math.min(pageW, pageH);
+    const isShort = pageH / Math.max(1, pageW) < 0.72;
+    const isSmall = pageW <= 55 || pageH <= 45;
 
+    // Tight proportional margins so small formats (e.g. 30x30 mm) waste almost zero space
+    const outerMargin = Math.max(0.8, Math.min(3.5, minDim * 0.03));
+    const padX = Math.max(1.2, Math.min(5.5, pageW * 0.048));
+    const padY = Math.max(1.1, Math.min(5.5, pageH * 0.04));
+    const cardW = pageW - outerMargin * 2;
+    const cardH = pageH - outerMargin * 2;
+    const innerLeft = outerMargin + padX;
+    const innerW = pageW - innerLeft * 2;
+    const innerTop = outerMargin + padY;
+    const innerBottom = pageH - outerMargin - padY;
+    const innerH = innerBottom - innerTop;
+    const gap = Math.max(0.9, Math.min(4.5, innerH * 0.032));
+
+    // Outer rounded frame (pure black for crisp thermal printing)
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(Math.max(0.32, Math.min(0.9, minDim * 0.009)));
+    doc.roundedRect(
+      outerMargin,
+      outerMargin,
+      cardW,
+      cardH,
+      Math.max(1.1, Math.min(3.5, minDim * 0.045)),
+      Math.max(1.1, Math.min(3.5, minDim * 0.045)),
+      'S'
+    );
+
+    const mmPerPt = 0.3528;
+    const smallLblSize = Math.max(3.6, Math.min(11.5, Math.min(innerW * 0.145, innerH * 0.13)));
+    let y = innerTop;
+
+    // Optional header (PL80E default: OFF unless requested)
+    if (includeHeader) {
+      const hdrSize = Math.max(4.5, Math.min(14, innerW * 0.165));
+      y += hdrSize * mmPerPt * 0.9;
+      doc.setTextColor(0, 0, 0);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(hdrSize);
+      doc.text('PANIFICIO MORRONE COSIMO', pageW / 2, y, { align: 'center' });
+
+      if (!isSmall && innerH >= 38) {
+        const subSize = Math.max(4.2, Math.min(9.5, innerW * 0.095));
+        y += subSize * mmPerPt * 1.25;
+        doc.setTextColor(0, 0, 0);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(subSize);
+        doc.text('Via delle Sirene sn · 74020 Torricella (TA)', pageW / 2, y, {
+          align: 'center',
+        });
+        y += subSize * mmPerPt * 1.2;
+        doc.text('P.I. 03071610731 · C.F. MRRCSM77S02E882Q', pageW / 2, y, {
+          align: 'center',
+        });
+      }
+
+      y += gap * 0.7;
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(Math.max(0.28, minDim * 0.006));
+      doc.line(innerLeft, y, innerLeft + innerW, y);
+      y += gap;
+    }
+
+    // Reserve bottom footer block (divider + boxed expiry + CODICE LOTTO below left)
+    const expStr = dataScadenza ? formatDateStringIT(dataScadenza) : '—';
+    const maxFooterH = innerH * (includeHeader ? 0.39 : 0.43);
+    const boxPadY = Math.max(0.8, Math.min(3.8, innerH * 0.025));
+    const boxPadX = Math.max(1.0, Math.min(4.8, innerW * 0.038));
+
+    // Maximize Expiry/Lot font size to fit BOTH width and height budget cleanly
+    doc.setFont('helvetica', 'bold');
+    const maxValCandidate = Math.max(6, Math.min(34, Math.floor(innerW * 0.42)));
+    let bigValSize = 6;
+    for (let s = maxValCandidate; s >= 5.5; s -= 0.5) {
+      doc.setFontSize(s);
+      const maxStrW = Math.max(
+        doc.getTextWidth(expStr),
+        doc.getTextWidth(codiceLotto || '—')
+      );
+      const valH = s * mmPerPt * 1.05;
+      const scadH = boxPadY * 2 + smallLblSize * mmPerPt * 1.15 + gap * 0.45 + valH;
+      const lottoH = smallLblSize * mmPerPt * 1.15 + gap * 0.45 + valH;
+      const estTotalFooter = gap + scadH + gap + lottoH;
+      bigValSize = s;
+      if (maxStrW <= innerW - boxPadX * 2 && estTotalFooter <= maxFooterH) break;
+    }
+
+    const valHeightMm = bigValSize * mmPerPt * 1.05;
+    const scadBoxH =
+      boxPadY * 2 + smallLblSize * mmPerPt * 1.15 + gap * 0.45 + valHeightMm;
+    const lottoBlockH =
+      smallLblSize * mmPerPt * 1.15 + gap * 0.45 + valHeightMm;
+    const footerTotalH = gap + scadBoxH + gap + lottoBlockH;
+    const dividerY = innerBottom - footerTotalH;
+    const bodyMaxY = Math.max(y + 4, dividerY - gap * 0.65);
+
+    // PRODOTTO label + LARGE bold product name
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallLblSize);
+    doc.setTextColor(0, 0, 0);
+    y += smallLblSize * mmPerPt * 0.9;
+    doc.text('PRODOTTO', innerLeft, y);
+    y += gap * 0.55;
+
+    // Fit product name as large as cleanly possible (1–2 lines)
     doc.setTextColor(0, 0, 0);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(Math.max(5.5, Math.min(11, 7.5 * scale)));
-    doc.text('PANIFICIO MORRONE COSIMO', pageW / 2, y, { align: 'center' });
-
-    if (!isCompact) {
-      y += Math.max(2.6, 3.2 * scale);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(Math.max(4.5, Math.min(8, 5.5 * scale)));
-      doc.text('Via delle Sirene sn - 74020 Torricella (TA)', pageW / 2, y, {
-        align: 'center',
-      });
-      y += Math.max(2.3, 2.8 * scale);
-      doc.text('P.I. 03071610731 · C.F. MRRCSM77S02E882Q', pageW / 2, y, {
-        align: 'center',
-      });
+    const afterProdLblH = Math.max(4, bodyMaxY - y);
+    const maxTitleStart = Math.max(
+      7,
+      Math.min(40, Math.floor(Math.min(innerW * 0.46, afterProdLblH * 1.35)))
+    );
+    let titleSize = 7;
+    let titleLines: string[] = [nomeProdotto];
+    for (let s = maxTitleStart; s >= 6; s -= 0.5) {
+      doc.setFontSize(s);
+      const wrapped = doc.splitTextToSize(nomeProdotto, innerW) as string[];
+      const estH = wrapped.length * (s * mmPerPt * 1.12);
+      titleSize = s;
+      titleLines = wrapped.slice(0, 2);
+      if (wrapped.length <= 2 && estH <= afterProdLblH * 0.5) break;
     }
-
-    y += Math.max(1.5, 2 * scale);
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.35);
-    doc.line(pad, y, pageW - pad, y);
-    y += Math.max(3, 4.2 * scale);
-
-    // Product title
-    doc.setFont('helvetica', 'bold');
-    const titleSize = Math.max(8, Math.min(18, 11.5 * scale));
     doc.setFontSize(titleSize);
-    const titleLines = doc.splitTextToSize(nomeProdotto, innerW);
-    doc.text(titleLines.slice(0, 2), pad, y);
-    y += Math.min(titleLines.length, 2) * (titleSize * 0.42) + (isCompact ? 1.5 : 2.5);
+    y += titleSize * mmPerPt * 0.85;
+    doc.text(titleLines, innerLeft, y);
+    y +=
+      (titleLines.length - 1) * (titleSize * mmPerPt * 1.12) +
+      gap * 0.85;
 
-    // Reserve footer area
-    const footerH = isCompact ? 8.5 : Math.min(18, 12.5 * scale);
-    const bodyMaxY = pageH - pad - footerH;
+    // Ingredients & Allergens — maximize font to fill remaining middle zone cleanly
+    const ingBaseStr = formattedIngredients || '—';
+    const algStr =
+      allergeni.length > 0
+        ? `ALLERGENI: ${allergeni.map((a) => a.toUpperCase()).join(', ')}`
+        : '';
+    const fullIngText = `INGREDIENTI: ${ingBaseStr}`;
+    const availIngH = Math.max(3, bodyMaxY - y);
+    const maxIngStart = Math.max(
+      4.5,
+      Math.min(22, Math.floor(Math.min(innerW * 0.27, availIngH * 0.95) * 2) / 2)
+    );
+    let ingSize = 4.5;
+    let ingLines: string[] = [];
+    let algLines: string[] = [];
+    for (let s = maxIngStart; s >= 4; s -= 0.5) {
+      doc.setFontSize(s);
+      const lh = s * mmPerPt * 1.24;
+      const tryIng = doc.splitTextToSize(fullIngText, innerW) as string[];
+      const tryAlg = algStr ? (doc.splitTextToSize(algStr, innerW) as string[]) : [];
+      const neededH =
+        tryIng.length * lh +
+        (tryAlg.length > 0 ? gap * 0.45 + tryAlg.length * lh : 0);
+      ingSize = s;
+      ingLines = tryIng;
+      algLines = tryAlg;
+      if (neededH <= availIngH) break;
+    }
 
-    // Ingredients
-    const ingSize = Math.max(5.2, Math.min(11, 7 * scale));
-    const ingLineH = ingSize * 0.44;
-    doc.setFont('helvetica', 'bold');
+    const ingLineH = ingSize * mmPerPt * 1.24;
+    const totalIngBlockH =
+      ingLines.length * ingLineH +
+      (algLines.length > 0 ? gap * 0.45 + algLines.length * ingLineH : 0);
+    // Vertically center the ingredients block inside the middle zone so there's never an awkward gap
+    let ingY =
+      y +
+      Math.max(0, (availIngH - totalIngBlockH) * 0.42) +
+      ingSize * mmPerPt * 0.85;
+
     doc.setFontSize(ingSize);
-    if (y + ingLineH <= bodyMaxY) {
-      doc.text('INGREDIENTI:', pad, y);
-      y += ingLineH;
-    }
-    doc.setFont('helvetica', 'normal');
-    const ingLines = doc.splitTextToSize(formattedIngredients || '—', innerW);
-    const reserveAlg = allergeni.length > 0 ? ingLineH * 1.4 : 0;
+    doc.setTextColor(0, 0, 0);
+    const reserveAlgH = algLines.length > 0 ? algLines.length * ingLineH + gap * 0.3 : 0;
     for (const line of ingLines) {
-      if (y + ingLineH > bodyMaxY - reserveAlg) break;
-      doc.text(line, pad, y);
-      y += ingLineH;
+      if (ingY > bodyMaxY - reserveAlgH + 0.5) break;
+      if (line.startsWith('INGREDIENTI:')) {
+        const prefix = 'INGREDIENTI:';
+        const rest = line.slice(prefix.length);
+        doc.setFont('helvetica', 'bold');
+        doc.text(prefix, innerLeft, ingY);
+        const pw = doc.getTextWidth(prefix);
+        doc.setFont('helvetica', 'normal');
+        doc.text(rest, innerLeft + pw, ingY);
+      } else {
+        doc.setFont('helvetica', 'normal');
+        doc.text(line, innerLeft, ingY);
+      }
+      ingY += ingLineH;
     }
 
-    // Allergens
-    if (allergeni.length > 0 && y + ingLineH <= bodyMaxY) {
-      y += 0.8;
+    if (algLines.length > 0 && ingY <= bodyMaxY + 0.5) {
+      ingY += gap * 0.45;
       doc.setFont('helvetica', 'bold');
-      const algLines = doc.splitTextToSize(
-        `ALLERGENI: ${allergeni.map((a) => a.toUpperCase()).join(', ')}`,
-        innerW
-      );
+      doc.setTextColor(0, 0, 0);
       for (const line of algLines) {
-        if (y + ingLineH > bodyMaxY) break;
-        doc.text(line, pad, y);
-        y += ingLineH;
+        if (ingY > bodyMaxY + 0.5) break;
+        doc.text(line, innerLeft, ingY);
+        ingY += ingLineH;
       }
     }
 
-    // Footer (Scadenza + Lotto)
-    const footerTop = pageH - pad - footerH;
+    // Divider line (pure black)
     doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.35);
-    doc.line(pad, footerTop, pageW - pad, footerTop);
+    doc.setLineWidth(Math.max(0.28, minDim * 0.006));
+    doc.line(innerLeft, dividerY, innerLeft + innerW, dividerY);
 
-    const lblSize = Math.max(4.6, Math.min(8, 5.4 * scale));
-    const valSize = Math.max(7, Math.min(14, 9.5 * scale));
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(lblSize);
-    doc.text('SCADENZA:', pad, footerTop + lblSize * 0.55 + 1);
-    doc.text('LOTTO', pageW - pad, footerTop + lblSize * 0.55 + 1, {
-      align: 'right',
-    });
-
-    doc.setFontSize(valSize);
-    doc.text(
-      dataScadenza ? formatDateStringIT(dataScadenza) : '—',
-      pad,
-      pageH - pad - 0.8
+    // Full-width rounded Expiry Box (stroke-only black border on white paper)
+    const scadBoxTop = dividerY + gap;
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(Math.max(0.32, minDim * 0.009));
+    doc.roundedRect(
+      innerLeft,
+      scadBoxTop,
+      innerW,
+      scadBoxH,
+      Math.max(0.9, minDim * 0.025),
+      Math.max(0.9, minDim * 0.025),
+      'S'
     );
-    doc.text(codiceLotto, pageW - pad, pageH - pad - 0.8, {
-      align: 'right',
-    });
+
+    const expLblText =
+      isSmall || isShort
+        ? 'Scadenza:'
+        : 'Da consumarsi preferibilmente entro / Scadenza:';
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallLblSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text(
+      expLblText,
+      innerLeft + boxPadX,
+      scadBoxTop + boxPadY + smallLblSize * mmPerPt * 0.85
+    );
+
+    doc.setFontSize(bigValSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text(
+      expStr,
+      innerLeft + boxPadX,
+      scadBoxTop + scadBoxH - boxPadY - bigValSize * mmPerPt * 0.14
+    );
+
+    // CODICE LOTTO below on the left
+    const lottoTop = scadBoxTop + scadBoxH + gap;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallLblSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text('CODICE LOTTO', innerLeft, lottoTop + smallLblSize * mmPerPt * 0.85);
+
+    doc.setFontSize(bigValSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text(codiceLotto, innerLeft, innerBottom - bigValSize * mmPerPt * 0.14);
 
     doc.save(
       `Etichetta_${w}x${h}mm_${codiceLotto}_${nomeProdotto.replace(/\s+/g, '_')}.pdf`

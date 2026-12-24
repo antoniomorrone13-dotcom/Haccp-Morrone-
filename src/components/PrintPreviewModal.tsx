@@ -3,6 +3,8 @@ import { Bluetooth, CheckCircle2, Download, Printer, X } from 'lucide-react';
 import {
   BluetoothPaperWidth,
   BluetoothProtocol,
+  CabLabelExtras,
+  CabLabelPreviewData,
   TsplLabelSize,
   buildGenericTextCabJscript,
   buildGenericTextEscPos,
@@ -17,12 +19,16 @@ interface PrintPreviewModalProps {
   open: boolean;
   subtitle?: string;
   defaultBluetoothProtocol?: BluetoothProtocol;
+  labelPreviewData?: CabLabelPreviewData;
   onClose: () => void;
   onDownloadPdf: () => void;
   onDownloadThermalLabelPdf?: (labelSize: TsplLabelSize) => void;
   onBuildBluetoothData?: (paperWidth: BluetoothPaperWidth) => Uint8Array;
   onBuildTsplData?: (labelSize: TsplLabelSize) => Uint8Array;
-  onBuildCabJscriptData?: (labelSize: TsplLabelSize) => Uint8Array;
+  onBuildCabJscriptData?: (
+    labelSize: TsplLabelSize,
+    extras?: Partial<CabLabelExtras>
+  ) => Uint8Array;
   children: ReactNode;
 }
 
@@ -30,6 +36,7 @@ export function PrintPreviewModal({
   open,
   subtitle,
   defaultBluetoothProtocol = 'escpos',
+  labelPreviewData,
   onClose,
   onDownloadPdf,
   onDownloadThermalLabelPdf,
@@ -99,15 +106,19 @@ export function PrintPreviewModal({
     );
   };
 
-  const buildCabJscriptPayload = (labelSize: TsplLabelSize): Uint8Array => {
+  const buildCabJscriptPayload = (
+    labelSize: TsplLabelSize,
+    extras?: Partial<CabLabelExtras>
+  ): Uint8Array => {
     if (onBuildCabJscriptData) {
-      return onBuildCabJscriptData(labelSize);
+      return onBuildCabJscriptData(labelSize, extras);
     }
     const text = previewContentRef.current?.innerText || '';
     return buildGenericTextCabJscript(
       subtitle || 'Documento HACCP',
       text,
-      labelSize
+      labelSize,
+      extras
     );
   };
 
@@ -175,7 +186,7 @@ export function PrintPreviewModal({
             <button
               type="button"
               onClick={() => setRawBtOpen(true)}
-              title="Stampa con RawBT (cab EOS1)"
+              title="Stampa (cab EOS1 USB diretta)"
               className="flex-1 sm:flex-none min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50 active:scale-[0.99] transition-all whitespace-nowrap cursor-pointer"
             >
               <Printer className="h-4 w-4" />
@@ -208,6 +219,7 @@ export function PrintPreviewModal({
         open={bluetoothOpen}
         documentLabel={subtitle}
         defaultProtocol={defaultBluetoothProtocol}
+        labelPreviewData={labelPreviewData}
         onClose={() => setBluetoothOpen(false)}
         onBuildEscPos={buildEscPosPayload}
         onBuildTspl={buildTsplPayload}
@@ -219,6 +231,7 @@ export function PrintPreviewModal({
       <RawBtPrintModal
         open={rawBtOpen}
         documentLabel={subtitle}
+        labelPreviewData={labelPreviewData}
         onClose={() => setRawBtOpen(false)}
         onBuildCabJscript={buildCabJscriptPayload}
         onBuildTspl={buildTsplPayload}
