@@ -1434,6 +1434,17 @@ function escapeCabText(value: string): string {
     .trim();
 }
 
+function mapDensityToCabParams(density?: number): {
+  speed: number;
+  heat: number;
+} {
+  const d = clampNum(density ?? 12, 1, 15, 12);
+  if (d <= 5) return { speed: 100, heat: 0 }; // Chiara
+  if (d <= 8) return { speed: 75, heat: 5 }; // Media
+  if (d <= 12) return { speed: 50, heat: 9 }; // Scura
+  return { speed: 50, heat: 10 }; // Max
+}
+
 function estimateCabCharsPerMm(pt: number): number {
   // Swiss 721 average char width is ~0.52 * em height (1 pt = 0.3528 mm)
   const mmPerChar = Math.max(0.9, pt * 0.3528 * 0.54);
@@ -1461,9 +1472,11 @@ export function buildEtichettaCabJscript(
   const isCompact = h <= 42;
   const scale = Math.min(w / 80, h / 50);
 
+  const cabParams = mapDensityToCabParams(labelSize.density);
   const cmds: string[] = [
     'm m',
     'J',
+    `H ${cabParams.speed},${cabParams.heat}`,
     `S l1;0,0,${h},${feed},${w}`,
   ];
 
@@ -1633,8 +1646,10 @@ export function buildGenericTextCabJscript(
       p * maxLinesPerPage,
       (p + 1) * maxLinesPerPage
     );
+    const cabParams = mapDensityToCabParams(labelSize.density);
     allCmds.push('m m');
     allCmds.push('J');
+    allCmds.push(`H ${cabParams.speed},${cabParams.heat}`);
     allCmds.push(`S l1;0,0,${h},${feed},${w}`);
 
     const suffix = pageCount > 1 ? ` (${p + 1}/${pageCount})` : '';
@@ -1668,9 +1683,11 @@ export function buildTestLabelCabJscript(
 
   const margin = w <= 50 ? 2 : 3;
 
+  const cabParams = mapDensityToCabParams(labelSize.density);
   const cmds: string[] = [
     'm m',
     'J',
+    `H ${cabParams.speed},${cabParams.heat}`,
     `S l1;0,0,${h},${feed},${w}`,
     `T ${margin},10,0,5,pt10;PANIFICIO MORRONE`,
     `T ${margin},18,0,3,pt8;TEST CAB EOS1 OK`,

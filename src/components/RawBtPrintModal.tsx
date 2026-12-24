@@ -523,12 +523,13 @@ export function RawBtPrintModal({
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     Intensità stampa
                   </span>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-4 gap-1">
                     {(
                       [
                         { label: 'Chiara', value: 5 },
                         { label: 'Media', value: 8 },
                         { label: 'Scura', value: 12 },
+                        { label: 'Max', value: 15 },
                       ] as const
                     ).map((opt) => {
                       const active = printOptions.density === opt.value;

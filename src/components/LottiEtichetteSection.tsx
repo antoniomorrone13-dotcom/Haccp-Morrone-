@@ -135,6 +135,55 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+async function prepareImageForAi(
+  file: File
+): Promise<{ base64: string; mimeType: string }> {
+  const MAX_DIM = 1600;
+  const JPEG_QUALITY = 0.82;
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Lettura immagine non riuscita.'));
+      };
+      reader.onerror = () => reject(new Error('Errore lettura immagine.'));
+      reader.readAsDataURL(file);
+    });
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Decodifica immagine non riuscita.'));
+      el.src = dataUrl;
+    });
+
+    const scale = Math.min(1, MAX_DIM / Math.max(img.width, img.height, 1));
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas non disponibile.');
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const compressedUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    const commaIdx = compressedUrl.indexOf(',');
+    if (commaIdx < 0) throw new Error('Conversione JPEG non riuscita.');
+    return {
+      base64: compressedUrl.slice(commaIdx + 1),
+      mimeType: 'image/jpeg',
+    };
+  } catch {
+    return {
+      base64: await fileToBase64(file),
+      mimeType: file.type || 'image/jpeg',
+    };
+  }
+}
+
 export function LottiEtichetteSection({
   lottiMateriePrime,
   ricette,
@@ -289,18 +338,19 @@ export function LottiEtichetteSection({
         setUploadedFotoUrl(publicUrl);
       }
 
-      // 2. Call server-side Gemini 2.5 Flash analysis
-      const base64 = await fileToBase64(file);
+      // 2. Call server-side Gemini analysis (ridimensiona immagine per restare sotto il limite di Vercel)
+      const { base64, mimeType } = await prepareImageForAi(file);
       const response = await fetch('/api/analyze-fattura', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageBase64: base64,
-          mimeType: file.type || 'image/jpeg',
+          mimeType,
         }),
       });
 
-      const payload = (await response.json()) as {
+      const rawText = await response.text();
+      let payload: {
         items?: Array<{
           ingrediente?: string;
           fornitore?: string;
@@ -308,7 +358,22 @@ export function LottiEtichetteSection({
           scadenza?: string;
         }>;
         error?: string;
-      };
+      } = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
+      } catch {
+        const isNotFound = response.status === 404;
+        const isTooLarge = response.status === 413;
+        setFatturaFeedback({
+          type: 'error',
+          text: isNotFound
+            ? 'Servizio di analisi fatture non trovato sul server (errore 404). Assicurati di aver ripubblicato l’ultima versione su Vercel con la funzione /api/analyze-fattura.'
+            : isTooLarge
+              ? 'Foto troppo pesante per il server. Prova con una foto più ravvicinata o a risoluzione minore.'
+              : `Risposta non valida dal server (HTTP ${response.status}). Verifica che GEMINI_API_KEY sia configurata e riprova.`,
+        });
+        return;
+      }
 
       if (!response.ok) {
         setFatturaFeedback({
